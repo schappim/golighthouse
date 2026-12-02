@@ -145,7 +145,10 @@ func Run(ctx context.Context, start *url.URL, pageURLs []string, o Options) *Rep
 	seen := map[string]bool{}
 	var list []string
 	for _, p := range pageURLs {
-		u, err := url.Parse(strings.TrimSpace(p))
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		u, err := url.Parse(p)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			a.add("crawlBadURL", p, "", "not a valid http(s) URL")
 			continue
@@ -214,6 +217,8 @@ func describe(r *result) string {
 	switch {
 	case r.Err != nil:
 		return "request failed: " + errText(r.Err)
+	case r.Loop && len(r.Chain) >= 10:
+		return "more than 10 redirects"
 	case r.Loop:
 		return "redirect loop"
 	case r.ok():
@@ -241,6 +246,9 @@ func robotsProblems(body []byte) []string {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
+		}
+		if len(out) >= 20 {
+			break
 		}
 		field, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -389,6 +397,18 @@ func (a *audit) sitemaps() map[string]bool {
 			a.add("sitemapTooLarge", home, file, "larger than 50 MB uncompressed")
 		}
 		urls, children, httpURLs, err := readSitemap(body)
+		if text := bytes.TrimSpace(body); len(text) > 0 && text[0] != '<' {
+			// A plain-text sitemap: one URL per line.
+			urls, children, httpURLs, err = nil, nil, 0, nil
+			for _, line := range strings.Split(string(text), "\n") {
+				if u, e := url.Parse(strings.TrimSpace(line)); e == nil && u.IsAbs() && u.Host != "" {
+					urls = append(urls, clean(u))
+					if u.Scheme == "http" {
+						httpURLs++
+					}
+				}
+			}
+		}
 		if err != nil {
 			a.add("sitemapFormat", home, file, "not well-formed XML: "+err.Error())
 		} else if len(urls) == 0 && len(children) == 0 {
@@ -524,24 +544,27 @@ func (a *audit) checkTargets() {
 		a.assets[w.id] = as
 		mu.Unlock()
 	})
-	if a.o.External {
-		a.externalRobots()
-	}
+	a.externalRobots()
 }
 
 // cacheable reports whether a response may be kept by a browser.
 func cacheable(h http.Header) bool {
 	cc := strings.ToLower(h.Get("Cache-Control"))
+	fresh := false
 	for _, part := range strings.Split(cc, ",") {
 		part = strings.TrimSpace(part)
 		switch {
 		case part == "no-store" || part == "no-cache" || part == "max-age=0":
 			return false
 		case strings.HasPrefix(part, "max-age=") || part == "immutable" || strings.HasPrefix(part, "s-maxage="):
-			return true
+			fresh = true
 		}
 	}
-	return h.Get("Expires") != ""
+	if fresh {
+		return true
+	}
+	t, err := http.ParseTime(h.Get("Expires"))
+	return err == nil && t.After(time.Now())
 }
 
 // minified judges a script or stylesheet by its shape: source written for
@@ -575,7 +598,11 @@ func (a *audit) externalRobots() {
 				continue
 			}
 			u, err := url.Parse(a.urls[r.target])
-			if err != nil || sameSite(u.Hostname(), a.host) {
+			if err != nil || u.Scheme+"://"+u.Host == a.origin {
+				continue
+			}
+			// Other sites are only asked when external checks are on.
+			if !a.o.External && !sameSite(u.Hostname(), a.host) {
 				continue
 			}
 			hosts[u.Host] = u.Scheme + "://" + u.Host
@@ -647,6 +674,9 @@ func (a *audit) pageOf(id int) int {
 func (a *audit) graph(startURL string) {
 	out := make([][]int, len(a.pages))
 	for i, p := range a.pages {
+		if a.alias(p) {
+			continue // its links are those of the page it redirects to
+		}
 		seen := map[int]bool{}
 		for _, r := range p.refs {
 			if r.kind != refLink {
@@ -685,6 +715,22 @@ func (a *audit) graph(startURL string) {
 	}
 }
 
+// alias reports that the page redirects to another audited page, which is
+// judged under its own URL.
+func (a *audit) alias(p *page) bool {
+	if p.res == nil || len(p.res.Chain) == 0 {
+		return false
+	}
+	j, ok := a.pageAt[p.res.Final]
+	return ok && a.pages[j] != p
+}
+
+// headerNoindex reads every X-Robots-Tag header of a response.
+func headerNoindex(h http.Header) bool {
+	v := strings.Join(h.Values("X-Robots-Tag"), ", ")
+	return hasToken(v, "noindex") || hasToken(v, "none")
+}
+
 func (p *page) noindex() bool { return hasToken(p.robots, "noindex") || hasToken(p.robots, "none") }
 
 // canonicalElsewhere reports that the page names another URL as canonical.
@@ -695,7 +741,7 @@ func (p *page) canonicalElsewhere() bool {
 // indexable pages are the ones meant to appear in search results.
 func (p *page) indexable() bool {
 	return p.html && p.res.ok() && len(p.res.Chain) == 0 && !p.noindex() && !p.canonicalElsewhere() &&
-		!hasToken(p.res.Header.Get("X-Robots-Tag"), "noindex")
+		!headerNoindex(p.res.Header)
 }
 
 func redirectText(r *result) string {
@@ -712,6 +758,8 @@ func (a *audit) redirectIssue(pageURL, target string, r *result) {
 		return
 	}
 	switch {
+	case r.Loop && len(r.Chain) >= 10:
+		a.add("redirectChains", pageURL, target, "more than 10 redirects: "+redirectText(r))
 	case r.Loop:
 		a.add("redirectChains", pageURL, target, "redirect loop: "+redirectText(r))
 	case len(r.Chain) > 1:
@@ -731,7 +779,11 @@ func (a *audit) pageIssues(p *page) {
 		if strings.Contains(parsed.Path, "_") {
 			a.add("urlUnderscore", u, "", "")
 		}
-		if n := len(parsed.Query()); n > maxURLParams {
+		n := 0
+		for _, values := range parsed.Query() {
+			n += len(values)
+		}
+		if n > maxURLParams {
 			a.add("urlTooManyParams", u, "", fmt.Sprintf("%d parameters", n))
 		}
 	}
@@ -752,6 +804,8 @@ func (a *audit) pageIssues(p *page) {
 		a.add("status5xx", u, "", fmt.Sprintf("returned %d", res.Status))
 	case res.Status >= 400:
 		a.add("status4xx", u, "", fmt.Sprintf("returned %d", res.Status))
+	case res.Status >= 300 && !res.Loop:
+		a.add("crawlFailed", u, "", fmt.Sprintf("returned %d without a usable Location header", res.Status))
 	}
 	a.redirectIssue(u, "", res)
 	if p.inSitemap {
@@ -760,16 +814,16 @@ func (a *audit) pageIssues(p *page) {
 			a.add("sitemapIncorrectPages", u, "", "listed in the sitemap but redirects to "+res.Final)
 		case !res.ok():
 			a.add("sitemapIncorrectPages", u, "", fmt.Sprintf("listed in the sitemap but returns %d", res.Status))
-		case p.html && p.noindex():
+		case headerNoindex(res.Header) || (p.html && p.noindex() && !a.alias(p)):
 			a.add("sitemapIncorrectPages", u, "", "listed in the sitemap but marked noindex")
-		case p.html && p.canonicalElsewhere():
+		case p.html && p.canonicalElsewhere() && !a.alias(p):
 			a.add("sitemapIncorrectPages", u, "", "listed in the sitemap but its canonical is "+p.canon[0])
 		}
 	}
-	if hasToken(res.Header.Get("X-Robots-Tag"), "noindex") {
-		a.add("xRobotsNoindex", u, "", "X-Robots-Tag: "+res.Header.Get("X-Robots-Tag"))
+	if headerNoindex(res.Header) {
+		a.add("xRobotsNoindex", u, "", "X-Robots-Tag: "+strings.Join(res.Header.Values("X-Robots-Tag"), ", "))
 	}
-	if !p.html || !res.ok() {
+	if !p.html || !res.ok() || a.alias(p) {
 		return
 	}
 
@@ -938,7 +992,7 @@ func (a *audit) languageIssues(p *page) {
 		if code != "x-default" {
 			// BCP 47 separates subtags with hyphens; the registry decides
 			// which languages and regions exist.
-			if _, err := language.Parse(h.lang); err != nil || strings.Contains(h.lang, "_") || h.lang == "" {
+			if !validHreflang(h.lang) {
 				a.add("hreflangInvalid", u, h.href, fmt.Sprintf("hreflang=%q is not a valid language code", h.lang))
 			}
 		}
@@ -984,6 +1038,30 @@ func (a *audit) languageIssues(p *page) {
 	}
 }
 
+// validHreflang accepts a language code with an optional script and
+// country: "en", "en-AU", "zh-Hant-TW". Deprecated aliases such as en-UK
+// and regions that are not countries, such as es-419, are not accepted,
+// because search engines ignore them.
+func validHreflang(code string) bool {
+	if code == "" || strings.Contains(code, "_") {
+		return false
+	}
+	raw, err := language.Raw.Parse(code)
+	if err != nil {
+		return false
+	}
+	canon, err := language.Parse(code)
+	if err != nil {
+		return false
+	}
+	_, _, region := raw.Raw()
+	_, _, canonRegion := canon.Raw()
+	if region.String() == "ZZ" {
+		return true // no region given
+	}
+	return region.IsCountry() && region == canonRegion
+}
+
 // broken reports whether an external URL is certainly gone. Timeouts and
 // refusals are not counted: other sites often turn automated requests away.
 func gone(r *result) bool {
@@ -992,7 +1070,7 @@ func gone(r *result) bool {
 
 // refIssues applies the checks on what a page links to and loads.
 func (a *audit) refIssues(p *page) {
-	if !p.html || !p.res.ok() {
+	if !p.html || !p.res.ok() || a.alias(p) {
 		return
 	}
 	u := p.url
@@ -1094,13 +1172,20 @@ func (a *audit) blocked(pageURL, target string, internal bool) {
 	if err != nil {
 		return
 	}
-	if internal {
+	// robots.txt belongs to an origin: another port has its own.
+	if u.Scheme+"://"+u.Host == a.origin {
 		if a.robots != nil && !agentready.Allowed(a.rules, u.RequestURI()) {
 			a.add("resourcesBlockedInternal", pageURL, target, "disallowed by robots.txt")
 		}
 		return
 	}
-	if rules := a.extRule[u.Host]; rules != nil && !agentready.Allowed(rules, u.RequestURI()) {
+	rules := a.extRule[u.Host]
+	if rules == nil || agentready.Allowed(rules, u.RequestURI()) {
+		return
+	}
+	if internal {
+		a.add("resourcesBlockedInternal", pageURL, target, "disallowed by "+u.Host+"/robots.txt")
+	} else {
 		a.add("resourcesBlockedExternal", pageURL, target, "disallowed by "+u.Host+"/robots.txt")
 	}
 }
@@ -1111,6 +1196,9 @@ func (a *audit) assetIssues() {
 	firstUse := map[int]string{}
 	uses := map[int]int{}
 	for _, p := range a.pages {
+		if a.alias(p) {
+			continue
+		}
 		seen := map[int]bool{}
 		for _, r := range p.refs {
 			if (r.kind == refScript || r.kind == refStyle) && !seen[r.target] {
@@ -1219,8 +1307,9 @@ func (a *audit) duplicates() {
 		for y := x + 1; y < len(texts); y++ {
 			py := a.pages[texts[y]]
 			same := px.textHash == py.textHash
-			if !same && px.words >= 50 && py.words >= 50 {
-				same = bits.OnesCount64(px.simhash^py.simhash) <= 3
+			// The fingerprint is a cheap first look; the sketches decide.
+			if !same && px.words >= 50 && py.words >= 50 && bits.OnesCount64(px.simhash^py.simhash) <= 16 {
+				same = similarity(px.sketch, py.sketch) >= 0.9
 			}
 			if same {
 				parent[find(texts[x])] = find(texts[y])
@@ -1287,7 +1376,9 @@ func (a *audit) security() {
 		if i, ok := a.pageAt[home]; ok && a.pages[i].res.ok() && a.pages[i].res.Header.Get("Strict-Transport-Security") == "" {
 			a.add("noHSTS", home, a.host, "no Strict-Transport-Security header")
 		}
-		if a.start.Port() == "" {
+		if a.start.Port() != "" {
+			a.skipped["noHTTPSRedirect"] = "not checked when the start URL has a port"
+		} else {
 			plain := a.f.get(a.ctx, "http://"+a.start.Host+"/", 1<<20)
 			if plain.ok() && strings.HasPrefix(plain.Final, "http://") {
 				canonical := ""

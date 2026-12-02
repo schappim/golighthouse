@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"hash/fnv"
 	"net/url"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -72,7 +73,8 @@ type page struct {
 	textBytes   int
 	textHash    [sha1.Size]byte
 	simhash     uint64
-	depth       int // clicks from the start page; -1 = not reached
+	sketch      []uint64 // the smallest three-word-phrase hashes of the text
+	depth       int      // clicks from the start page; -1 = not reached
 	incoming    map[int]bool
 	inSitemap   bool
 	robotsBlock bool
@@ -307,7 +309,7 @@ func parsePage(pageURL string, body []byte, intern func(string) int) *page {
 	joined := strings.ToLower(strings.Join(words, " "))
 	p.textBytes = len(joined)
 	p.textHash = sha1.Sum([]byte(joined))
-	p.simhash = simhash(strings.Fields(joined))
+	p.simhash, p.sketch = fingerprint(strings.Fields(joined))
 	return p
 }
 
@@ -319,7 +321,13 @@ func (p *page) anchor(n *html.Node, href string, resolve func(string) (*url.URL,
 	}
 	u, ok := resolve(raw)
 	if !ok {
-		p.malformed = append(p.malformed, clip(raw, 200))
+		// Browsers follow relative references that Go's parser rejects
+		// ("12:30-talk.html", "100%-cotton"); only a reference that sets
+		// out to be an absolute web URL and fails is malformed.
+		lower := strings.ToLower(raw)
+		if strings.HasPrefix(lower, "http:") || strings.HasPrefix(lower, "https:") || strings.HasPrefix(lower, "//") {
+			p.malformed = append(p.malformed, clip(raw, 200))
+		}
 		return
 	}
 	switch u.Scheme {
@@ -392,13 +400,26 @@ func clip(s string, n int) string {
 	return s
 }
 
+// sketchSize is how many phrase hashes are kept per page.
+const sketchSize = 128
+
 // simhash is a 64-bit fingerprint of a text: texts that share most of
 // their three-word phrases get fingerprints that differ in few bits.
 func simhash(words []string) uint64 {
+	h, _ := fingerprint(words)
+	return h
+}
+
+// fingerprint returns the simhash of a text and a sketch of it: the
+// smallest hashes of its three-word phrases, sorted. Two sketches estimate
+// how many phrases two texts share without keeping the texts.
+func fingerprint(words []string) (uint64, []uint64) {
 	if len(words) < 3 {
-		return 0
+		return 0, nil
 	}
 	var weights [64]int
+	seen := map[uint64]bool{}
+	var hashes []uint64
 	h := fnv.New64a()
 	for i := 0; i+3 <= len(words); i++ {
 		h.Reset()
@@ -416,6 +437,10 @@ func simhash(words []string) uint64 {
 				weights[bit]--
 			}
 		}
+		if !seen[v] {
+			seen[v] = true
+			hashes = append(hashes, v)
+		}
 	}
 	var out uint64
 	for bit := 0; bit < 64; bit++ {
@@ -423,5 +448,33 @@ func simhash(words []string) uint64 {
 			out |= 1 << bit
 		}
 	}
-	return out
+	sort.Slice(hashes, func(i, j int) bool { return hashes[i] < hashes[j] })
+	if len(hashes) > sketchSize {
+		hashes = append([]uint64(nil), hashes[:sketchSize]...)
+	}
+	return out, hashes
+}
+
+// similarity estimates the share of three-word phrases two texts have in
+// common (their Jaccard similarity) from their sketches.
+func similarity(a, b []uint64) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	limit := min(sketchSize, len(a)+len(b))
+	i, j, taken, shared := 0, 0, 0, 0
+	for taken < limit && (i < len(a) || j < len(b)) {
+		switch {
+		case j >= len(b) || (i < len(a) && a[i] < b[j]):
+			i++
+		case i >= len(a) || b[j] < a[i]:
+			j++
+		default:
+			shared++
+			i++
+			j++
+		}
+		taken++
+	}
+	return float64(shared) / float64(taken)
 }
