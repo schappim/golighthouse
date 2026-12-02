@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32" role="img" aria-label="golighthouse">
+  <style>.t{fill:#0a0a0a}.b{stroke:#1d5fbf}@media (prefers-color-scheme:dark){.t{fill:#fff}.b{stroke:#6ea8ff}}</style>
+  <path class="t" d="M13 13h6l2.5 16h-11zM12.5 7h7v4.5h-7zM16 2.5l4.5 3.5h-9z"/>
+  <path class="b" fill="none" stroke-width="2" stroke-linecap="round" d="M10 8.2L3 6M10 10.4L3 13M22 8.2l7-2.2M22 10.4l7 2.6"/>
+</svg>

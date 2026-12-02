@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" width="56" height="56" alt="" align="right">
+
 # golighthouse
 
 A single, self-contained Go binary that audits a whole website from the
