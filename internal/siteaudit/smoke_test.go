@@ -95,7 +95,7 @@ func TestAuditSmoke(t *testing.T) {
 		t.Errorf("health=%d errors=%d warnings=%d", rep.Health, rep.Errors, rep.Warnings)
 	}
 	prompt := rep.FixPrompt(true)
-	for _, want := range []string{"### Broken internal links", "`linksBrokenInternal`", "/broken", "golighthouse audit"} {
+	for _, want := range []string{"### Internal links to missing pages", "`linksBrokenInternal`", "/broken", "golighthouse audit"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("fix prompt lacks %q", want)
 		}

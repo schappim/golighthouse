@@ -4,7 +4,7 @@ A single, self-contained Go binary that audits a whole website from the
 command line, built for both people and scripts or agents:
 
 - **Lighthouse on every page**: finds the pages from the sitemap (or by following links) and runs the Lighthouse CLI on each one, then reports per-page scores, site-wide averages and the audits that fail most often
-- **Technical SEO site audit**: the errors, warnings and notices of Semrush's Site Audit that can be worked out from the site itself (about 95 of them): titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, llms.txt
+- **Technical SEO site audit**: around 95 checks, reported as errors, warnings and notices, all worked out from the site itself: titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, llms.txt
 - **AI agent-readiness checks**: every check of Cloudflare's [Is Your Site Agent-Ready?](https://isitagentready.com) scanner, run from your own machine, with the same score, level and per-check evidence
 - **Per-page agent checks**: Markdown negotiation, Markdown alternates, Link headers and WebMCP tools on every page, not only the homepage
 - **Fix instructions**: each failing check says what to change, and `--prompt` prints the lot as Markdown for a coding agent
@@ -213,9 +213,7 @@ golighthouse lighthouse example.com --json | jq -r '.lighthouse.pages[] | [.scor
 
 `golighthouse audit` (also part of `scan`; leave it out with `--skip-audit`)
 fetches every page and reports issues as **errors**, **warnings** and
-**notices**. The list follows
-[Semrush's Site Audit](https://www.semrush.com/kb/542-site-audit-issues-list);
-`golighthouse checks --audit` prints all of it with ids.
+**notices**. `golighthouse checks --audit` prints all of it with ids.
 
 | Category | Examples |
 |---|---|
@@ -231,7 +229,7 @@ fetches every page and reports issues as **errors**, **warnings** and
 
 **Site health** (0-100) is the average page score: each kind of error on a
 page costs it 25 points and each kind of warning 5. Notices do not count.
-This is golighthouse's own formula, not Semrush's, and the numeric
+This is golighthouse's own formula, and the numeric
 thresholds (title length, word count and so on) are its own defaults.
 
 Not checked, and why:

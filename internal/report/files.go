@@ -273,47 +273,89 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"path":  PathOf,
 	"deref": func(p *int) int { return *p },
 	"join":  strings.Join,
+	"sub":   func(a, b int) int { return a - b },
+	"label": func(v any) string {
+		name := fmt.Sprint(v)
+		if l, ok := map[string]string{"performance": "Performance", "accessibility": "Accessibility", "best-practices": "Best practices", "seo": "SEO"}[name]; ok {
+			return l
+		}
+		return name
+	},
 }).Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>golighthouse report: {{.URL}}</title>
 <style>
-:root{--bg:#fbfbfa;--fg:#1c1d1f;--mut:#63666b;--line:#e3e3df;--card:#fff;--good:#0a7d3c;--mid:#a66300;--bad:#c22a1f;--goodbg:#e4f5ea;--midbg:#fbefd8;--badbg:#fbe4e1}
-@media (prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e8e9ea;--mut:#9a9da2;--line:#2c2f34;--card:#1c1f23;--good:#5bd08a;--mid:#f0b45a;--bad:#ff8378;--goodbg:#143222;--midbg:#3a2c10;--badbg:#431c18}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:1120px;margin:0 auto;padding:32px 20px 80px}
-h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:44px 0 12px;padding-top:20px;border-top:1px solid var(--line)}h3{font-size:15px;margin:26px 0 8px}
-p.meta,.mut{color:var(--mut)}a{color:inherit}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-.tile b{display:block;font-size:28px;line-height:1.2}.tile span{color:var(--mut);font-size:13px}
+/* Tokens. Light: white cards on a blue-grey ground. Dark: neutral, no navy. */
+:root{--bg:#f2f4f7;--card:#fff;--raised:#f6f7f9;--line:#e4e6ea;--rule:#eef0f2;--fg:#0a0a0a;--mut:#5f6368;--hue:#1d5fbf;
+--good:#247b50;--mid:#92400e;--bad:#c4242a;--goodbg:#dcfae5;--goodink:#04250e;--midbg:#fff4d6;--midink:#6b3a05;--badbg:#ffedea;--badink:#831c1e;--neutbg:#eceef1;--neutink:#3d4046}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#111;--raised:#191919;--line:#2a2a2a;--rule:#1c1c1c;--fg:#fff;--mut:#b4b4b4;--hue:#6ea8ff;
+--good:#3fc07a;--mid:#e0a84a;--bad:#e5566f;--goodbg:#172a1d;--goodink:#3fc07a;--midbg:#2e2410;--midink:#e0a84a;--badbg:#2c1a20;--badink:#e5566f;--neutbg:#222;--neutink:#b4b4b4}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/20px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+a{color:inherit;text-underline-offset:2px;text-decoration-color:var(--line)}a:hover{text-decoration-color:currentColor}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--hue);outline-offset:2px;border-radius:2px}
+.bar{height:48px;border-bottom:1px solid var(--line);background:var(--card)}
+.bar div{max-width:1136px;height:100%;margin:0 auto;padding:0 24px;display:flex;align-items:center;gap:20px;white-space:nowrap;overflow-x:auto}
+.bar b{font-weight:600;margin-right:auto;display:flex;align-items:center;gap:8px}
+.bar svg{flex:none}.bar a{color:var(--mut);text-decoration:none}.bar a:hover{color:var(--fg)}
+main{max-width:1136px;margin:0 auto;padding:32px 24px 80px}
+h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.01em;margin:0;overflow-wrap:anywhere}
+h2{font-size:16px;line-height:24px;font-weight:600;margin:40px 0 4px}
+h3{font-size:14px;font-weight:600;margin:24px 0 8px}
+h4{font-size:13px;font-weight:600;margin:14px 0 6px}
+p{margin:0 0 12px}p.meta{color:var(--mut);font-size:12px;margin:4px 0 0}.mut{color:var(--mut)}
+.lede{margin:12px 0 0;max-width:78ch}
 .good{color:var(--good)}.mid{color:var(--mid)}.bad{color:var(--bad)}
-.chip{display:inline-block;min-width:38px;text-align:center;padding:1px 8px;border-radius:999px;font-weight:600;font-variant-numeric:tabular-nums}
-.chip.good{background:var(--goodbg)}.chip.mid{background:var(--midbg)}.chip.bad{background:var(--badbg)}
-.st{font-weight:600;white-space:nowrap}.st.pass{color:var(--good)}.st.fail{color:var(--bad)}.st.neutral,.st.unableToCheck{color:var(--mut)}
-table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
-th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600}tr:last-child td{border-bottom:0}
+/* Headline figures: one card divided by hairlines, label over value. */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:1px;margin:20px 0 0;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.tile{background:var(--card);padding:14px 16px 16px;display:flex;flex-direction:column;gap:6px}
+.tile span{color:var(--mut);font-size:12px;line-height:16px}
+.tile b{font-size:30px;line-height:32px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.tile b small{font-size:14px;font-weight:400;color:var(--mut);letter-spacing:0}
+.tile em{font-style:normal;color:var(--mut);font-size:12px;line-height:16px}
+.chip{display:inline-block;min-width:36px;text-align:center;padding:0 7px;border-radius:4px;font-size:12px;line-height:20px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;background:var(--neutbg);color:var(--neutink);text-transform:capitalize}
+.chip.good,.st.pass{background:var(--goodbg);color:var(--goodink)}.chip.mid{background:var(--midbg);color:var(--midink)}
+.chip.bad,.st.fail{background:var(--badbg);color:var(--badink)}
+.st{display:inline-block;padding:0 7px;border-radius:4px;font-size:12px;line-height:20px;font-weight:500;white-space:nowrap;background:var(--neutbg);color:var(--neutink)}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;margin:8px 0 0}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 16px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-size:12px;line-height:16px;color:var(--mut);font-weight:400;border-bottom-color:var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-td.url{word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
-details{margin-top:4px}summary{cursor:pointer;color:var(--mut);font-size:13px}
-ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.positive{color:var(--good)}ul.ev li.negative{color:var(--bad)}
-.fix{margin-top:6px;font-size:13px}.fail-box{border:1px solid var(--bad);background:var(--badbg);border-radius:10px;padding:12px 16px;margin:16px 0}
-.wrap{overflow-x:auto}
-</style></head><body><main>
-<h1>golighthouse report</h1>
-<p class="meta"><a href="{{.URL}}">{{.URL}}</a> · {{.GeneratedAt}} · golighthouse {{.Version}}</p>
-<p class="mut">Fix list for a coding agent, with the evidence for every failure and suggestion: <a href="fixes.md">fixes.md</a></p>
+code,.id,td.url,a.path,pre.findings{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.id{color:var(--mut)}td.url{overflow-wrap:anywhere;line-height:20px}
+td.page{width:100%;min-width:300px;overflow-wrap:anywhere}
+tr.has-more td{border-bottom:0;padding-bottom:2px}tr.more td{padding-top:0}
+.small{font-size:12px;margin-left:8px;white-space:nowrap}
+.audit{margin:6px 0 12px;font-size:13px}.audit b{font-weight:600}
+pre.findings{margin:6px 0 0;padding:10px 12px;background:var(--raised);border-radius:6px;line-height:18px;color:var(--mut);white-space:pre-wrap;overflow-wrap:anywhere}
+details{margin-top:4px}summary{cursor:pointer;color:var(--mut);font-size:13px;width:fit-content}summary:hover{color:var(--fg)}
+ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut);overflow-wrap:anywhere}ul.ev li.positive{color:var(--good)}ul.ev li.negative{color:var(--bad)}
+.fix{margin-top:6px;font-size:13px;color:var(--mut);max-width:72ch}.fix b{font-weight:500;color:var(--fg)}
+.fail-box{background:var(--badbg);color:var(--badink);border-radius:8px;padding:12px 16px;margin:16px 0 0}.fail-box b{font-weight:600}.fail-box ul{margin:4px 0 0;padding-left:18px}
+/* Spread of a score across the pages: lowest to highest, with the average marked. */
+.spread{position:relative;height:20px;min-width:180px}
+.spread:before{content:"";position:absolute;left:0;right:0;top:9px;height:2px;background:var(--line)}
+.spread i{position:absolute;top:7px;height:6px;min-width:2px;background:var(--hue);border-radius:1px}
+.spread u{position:absolute;top:3px;width:2px;height:14px;margin-left:-1px;background:var(--fg)}
+@media (max-width:640px){main{padding:24px 16px 64px}.bar div{padding:0 16px}th,td{padding:10px 12px}.tile b{font-size:24px}.tiles{grid-template-columns:1fr 1fr}.tile:last-child:nth-child(odd){grid-column:1/-1}}
+</style></head><body>
+<nav class="bar"><div><b><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M6 1h4v3H6zM5 5h6l2 10H3z"/></svg>golighthouse</b>{{if .Agent}}<a href="#agent">Agent readiness</a>{{end}}{{if .Audit}}<a href="#audit">Site audit</a>{{end}}{{if .Lighthouse}}<a href="#lighthouse">Lighthouse</a>{{end}}<a href="fixes.md">fixes.md</a></div></nav>
+<main>
+<h1>{{.URL}}</h1>
+<p class="meta">Report generated {{.GeneratedAt}} by golighthouse {{.Version}}</p>
+<p class="lede">Everything below that needs fixing is also in <a href="fixes.md">fixes.md</a>, written as a task list for a coding agent with the evidence for each item.</p>
 {{if .Failures}}<div class="fail-box"><b>Result: failed</b><ul>{{range .Failures}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <div class="tiles">
-{{with .Agent}}<div class="tile"><b class="{{scoreClass .Score}}">{{.Score}}</b><span>Agent readiness score</span></div>
-<div class="tile"><b>{{.Level}}<span style="font-size:15px"> / 5</span></b><span>{{.LevelName}}</span></div>{{end}}
-{{with .Audit}}<div class="tile"><b class="{{scoreClass .Health}}">{{.Health}}</b><span>Site health ({{.Errors}} errors, {{.Warnings}} warnings)</span></div>{{end}}
-{{with .Lighthouse}}{{range .Summary.Categories}}<div class="tile"><b class="{{scoreClass .Average}}">{{.Average}}</b><span>{{.Category}} (avg of {{.Pages}})</span></div>{{end}}{{end}}
-{{with .Discovery}}<div class="tile"><b>{{len .Pages}}</b><span>pages ({{.Source}})</span></div>{{end}}
+{{with .Audit}}<div class="tile"><span>Site health</span><b>{{.Health}}<small> /100</small></b><em>{{if .Errors}}<span class="bad">{{.Errors}} errors</span>{{else}}0 errors{{end}}, {{.Warnings}} warnings</em></div>{{end}}
+{{with .Agent}}<div class="tile"><span>Agent readiness</span><b>{{.Score}}<small> /100</small></b><em>Level {{.Level}} of 5: {{.LevelName}}</em></div>{{end}}
+{{with .Lighthouse}}{{range .Summary.Categories}}<div class="tile"><span>{{label .Category}}</span><b>{{.Average}}</b><em>average of {{.Pages}} {{if eq .Pages 1}}page{{else}}pages{{end}}</em></div>{{end}}{{end}}
+{{with .Discovery}}<div class="tile"><span>Pages found</span><b>{{len .Pages}}</b><em>from {{.Source}}</em></div>{{end}}
 </div>
 
-{{with .Agent}}<h2>Agent readiness</h2>
+{{with .Agent}}<h2 id="agent">Agent readiness</h2>
 {{with .NextLevel}}<p class="mut">Next level ({{.Level}}, {{.Name}}): {{join .Requirements "; "}}</p>{{end}}
 <div class="wrap"><table><tr><th>Category</th><th class="num">Passed</th><th class="num">Score</th></tr>
 {{range .Categories}}<tr><td>{{.Title}}{{if .Optional}} <span class="mut">(optional, not in the score)</span>{{end}}</td><td class="num">{{.Passed}}/{{.Total}}</td><td class="num">{{if .Score}}<span class="chip {{scoreClass (deref .Score)}}">{{deref .Score}}</span>{{else}}<span class="mut">n/a</span>{{end}}</td></tr>{{end}}
@@ -321,46 +363,50 @@ ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.
 <h3>Checks</h3>
 <div class="wrap"><table><tr><th>Check</th><th>Category</th><th>Result</th><th>Detail</th></tr>
 {{range $.Checks}}<tr><td>{{.Name}}{{if not .Scored}} <span class="mut">(optional)</span>{{end}}</td><td>{{.CategoryTitle}}</td>
-<td><span class="st {{.Status}}">{{if eq (print .Status) "pass"}}✓ pass{{else if eq (print .Status) "fail"}}✗ fail{{else if eq (print .Status) "unableToCheck"}}not checked{{else}}info{{end}}</span></td>
-<td>{{.Message}}{{if .Fix}}<div class="fix"><b>Fix:</b> {{.Fix}} {{if .Spec}}<a href="{{.Spec}}">Reference</a>{{end}}</div>{{end}}
+<td><span class="st {{.Status}}">{{if eq (print .Status) "pass"}}Pass{{else if eq (print .Status) "fail"}}Fail{{else if eq (print .Status) "unableToCheck"}}Not checked{{else}}Info{{end}}</span></td>
+<td>{{.Message}}{{if .Fix}}<div class="fix"><b>Fix</b> {{.Fix}} {{if .Spec}}<a href="{{.Spec}}">Reference</a>{{end}}</div>{{end}}
 <details><summary>Evidence ({{len .Evidence}} steps, {{.DurationMs}} ms)</summary><ul class="ev">{{range .Evidence}}<li class="{{.Finding.Outcome}}"><b>{{.Label}}</b>{{if .Response}} ({{if .Response.Error}}{{.Response.Error}}{{else}}HTTP {{.Response.Status}}{{end}}){{end}}: {{.Finding.Summary}}</li>{{end}}</ul></details></td></tr>{{end}}
 </table></div>
 {{with .Pages}}<h3>Per-page agent checks</h3>
 <p>Markdown negotiation on {{.Markdown}} of {{.Reachable}} pages · Markdown alternate link on {{.MarkdownAlt}} · agent-useful Link headers on {{.LinkHeaders}}{{if .WebMCPChecked}} · WebMCP tools on {{.WebMCP}} of {{.WebMCPChecked}}{{end}}.</p>
 <div class="wrap"><table><tr><th>Page</th><th>Markdown</th><th>Alternate</th><th>Link relations</th>{{if .WebMCPChecked}}<th class="num">WebMCP tools</th>{{end}}</tr>
-{{range $.PageChecks}}<tr><td class="url"><a href="{{.URL}}">{{path .URL}}</a></td>{{if .Error}}<td colspan="4" class="bad">{{.Error}}</td>{{else}}<td>{{if .Markdown}}<span class="st pass">✓</span>{{else}}<span class="st fail">✗</span>{{end}}</td><td>{{if .MarkdownAlt}}✓{{else}}<span class="mut">-</span>{{end}}</td><td>{{join .LinkRelations ", "}}</td>{{if .WebMCPTools}}<td class="num">{{deref .WebMCPTools}}</td>{{end}}{{end}}</tr>{{end}}
+{{range $.PageChecks}}<tr><td class="url"><a href="{{.URL}}">{{path .URL}}</a></td>{{if .Error}}<td colspan="4" class="bad">{{.Error}}</td>{{else}}<td>{{if .Markdown}}<span class="st pass">Yes</span>{{else}}<span class="st fail">No</span>{{end}}</td><td>{{if .MarkdownAlt}}Yes{{else}}<span class="mut">–</span>{{end}}</td><td>{{join .LinkRelations ", "}}</td>{{if .WebMCPTools}}<td class="num">{{deref .WebMCPTools}}</td>{{end}}{{end}}</tr>{{end}}
 </table></div>{{end}}{{end}}
 
-{{with .Audit}}<h2>Site audit</h2>
+{{with .Audit}}<h2 id="audit">Site audit</h2>
 <p class="mut">Health {{.Health}}/100 · {{.Pages}} pages audited · {{.Errors}} errors, {{.Warnings}} warnings, {{.Notices}} notices · {{.LinksChecked}} links and files checked.
 Each kind of error on a page costs it 25 points and each kind of warning 5; notices are for information.{{if .Sampled}} Only part of the site was audited, so click depth and orphaned pages were not checked.{{end}}{{range .Notes}} {{.}}{{end}}</p>
 {{if .Issues}}<div class="wrap"><table><tr><th>Severity</th><th>Issue</th><th class="num">Found</th><th class="num">Pages</th><th>Where</th></tr>
 {{range .Issues}}<tr><td><span class="chip {{sevClass .Severity}}">{{.Severity}}</span></td>
-<td>{{.Title}} <span class="mut">{{.ID}}</span><div class="fix"><b>Why:</b> {{.Why}}<br><b>Fix:</b> {{.Fix}}</div></td>
+<td>{{.Title}} <span class="id">{{.ID}}</span><div class="fix"><b>Why</b> {{.Why}}<br><b>Fix</b> {{.Fix}}</div></td>
 <td class="num">{{.Count}}</td><td class="num">{{.Pages}}</td>
-<td><details><summary>{{len .Items}} {{if eq (len .Items) 1}}finding{{else}}findings{{end}}{{if gt .Count (len .Items)}} of {{.Count}}{{end}}</summary><ul class="ev">{{range .Items}}<li><a href="{{.URL}}">{{path .URL}}</a>{{if .Target}} → {{.Target}}{{end}}{{if .Detail}} ({{.Detail}}){{end}}</li>{{end}}</ul></details></td></tr>{{end}}</table></div>
+<td><details><summary>{{len .Items}} {{if eq (len .Items) 1}}finding{{else}}findings{{end}}{{if gt .Count (len .Items)}} of {{.Count}}{{end}}</summary><ul class="ev">{{range .Items}}<li><a href="{{.URL}}">{{path .URL}}</a>{{if .Target}} to {{.Target}}{{end}}{{if .Detail}} ({{.Detail}}){{end}}</li>{{end}}</ul></details></td></tr>{{end}}</table></div>
 {{else}}<p>No issues found.</p>{{end}}
 {{if .NotChecked}}<details><summary>{{len .NotChecked}} issues not checked</summary><ul class="ev">{{range .NotChecked}}<li>{{.Title}}: {{.Reason}}</li>{{end}}</ul></details>{{end}}{{end}}
-{{with .Lighthouse}}<h2>Lighthouse</h2>
+{{with .Lighthouse}}<h2 id="lighthouse">Lighthouse</h2>
 <p class="mut">{{.Summary.Audited}} pages audited ({{.Summary.Preset}}){{if .Summary.Failed}}, {{.Summary.Failed}} could not be audited{{end}}. Worst pages first.</p>
-<div class="wrap"><table><tr><th>Category</th><th class="num">Average</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th></tr>
-{{range .Summary.Categories}}<tr><td>{{.Category}}</td><td class="num"><span class="chip {{scoreClass .Average}}">{{.Average}}</span></td><td class="num">{{.Median}}</td><td class="num">{{.Min}}</td><td class="num">{{.Max}}</td></tr>{{end}}</table></div>
+<div class="wrap"><table><tr><th>Category</th><th class="num">Average</th><th class="num">Median</th><th class="num">Lowest</th><th class="num">Highest</th><th>Spread across pages, 0 to 100</th></tr>
+{{range .Summary.Categories}}<tr><td>{{label .Category}}</td><td class="num"><span class="chip {{scoreClass .Average}}">{{.Average}}</span></td><td class="num">{{.Median}}</td><td class="num">{{.Min}}</td><td class="num">{{.Max}}</td><td><div class="spread" title="Lowest {{.Min}}, average {{.Average}}, highest {{.Max}}"><i style="left:{{.Min}}%;width:{{sub .Max .Min}}%"></i><u style="left:{{.Average}}%"></u></div></td></tr>{{end}}</table></div>
 {{if .Summary.Suggested}}<h3>Most common suggestions</h3>
 <p class="mut">Lighthouse insights and diagnostics. They do not affect any score.</p>
 <div class="wrap"><table><tr><th class="num">Pages</th><th>Category</th><th>Suggestion</th><th>Examples</th></tr>
-{{range .Summary.Suggested}}<tr><td class="num">{{.Pages}}</td><td>{{.Category}}</td><td>{{.Title}} <span class="mut">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{range .Summary.Suggested}}<tr><td class="num">{{.Pages}}</td><td>{{label .Category}}</td><td>{{.Title}} <span class="id">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{if .Summary.Common}}<h3>Most common failed audits</h3>
 <p class="mut">These lower the category score.</p>
 <div class="wrap"><table><tr><th class="num">Pages</th><th>Category</th><th>Audit</th><th>Example</th></tr>
-{{range .Summary.Common}}<tr><td class="num">{{.Pages}}</td><td>{{.Category}}</td><td>{{.Title}} <span class="mut">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
+{{range .Summary.Common}}<tr><td class="num">{{.Pages}}</td><td>{{label .Category}}</td><td>{{.Title}} <span class="id">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
 <h3>Pages</h3>
-<div class="wrap"><table><tr><th>Page</th>{{range $.CatShort}}<th class="num">{{.}}</th>{{end}}<th class="num">LCP</th><th class="num">TBT</th><th class="num">CLS</th><th>Failed audits</th><th>Suggestions</th></tr>
-{{range $.Pages}}<tr><td class="url"><a href="{{.URL}}">{{.Path}}</a>{{if .Report}}<br><a class="mut" href="{{.Report}}">Lighthouse report</a>{{end}}</td>
-{{if .Error}}<td colspan="{{len $.CatShort}}" class="bad">{{.Error}}</td><td></td><td></td><td></td><td></td>{{else}}
+<div class="wrap"><table class="pages"><tr><th>Page</th>{{range $.CatShort}}<th class="num">{{.}}</th>{{end}}<th class="num">LCP</th><th class="num">TBT</th><th class="num">CLS</th></tr>
+{{range $.Pages}}<tr{{if or .Failed .Suggestions}} class="has-more"{{end}}><td class="page"><a class="path" href="{{.URL}}">{{.Path}}</a>{{if .Report}} <a class="mut small" href="{{.Report}}">Lighthouse report</a>{{end}}</td>
+{{if .Error}}<td colspan="{{len $.CatShort}}" class="bad">{{.Error}}</td><td></td><td></td><td></td>{{else}}
 {{range .Cells}}<td class="num">{{if .Has}}<span class="chip {{scoreClass .Value}}">{{.Value}}</span>{{else}}-{{end}}</td>{{end}}
-<td class="num">{{(index .Metrics "lcp").Display}}</td><td class="num">{{(index .Metrics "tbt").Display}}</td><td class="num">{{(index .Metrics "cls").Display}}</td>
-<td>{{if .Failed}}<details><summary>{{len .Failed}} failed</summary><ul class="ev">{{range .Failed}}<li>{{.Category}}: {{.Title}}{{if .Display}} ({{.Display}}){{end}}{{if .Findings}}<ul class="ev">{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul></details>{{else}}<span class="mut">none</span>{{end}}</td>
-<td>{{if .Suggestions}}<details><summary>{{len .Suggestions}} {{if eq (len .Suggestions) 1}}suggestion{{else}}suggestions{{end}}</summary><ul class="ev">{{range .Suggestions}}<li>{{.Category}}: {{.Title}}{{if .Display}} ({{.Display}}){{end}}{{if .Findings}}<ul class="ev">{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul></details>{{else}}<span class="mut">none</span>{{end}}</td>{{end}}</tr>{{end}}
+<td class="num">{{(index .Metrics "lcp").Display}}</td><td class="num">{{(index .Metrics "tbt").Display}}</td><td class="num">{{(index .Metrics "cls").Display}}</td>{{end}}</tr>
+{{if or .Failed .Suggestions}}<tr class="more"><td colspan="99"><details><summary>{{if .Failed}}<span class="bad">{{len .Failed}} failed {{if eq (len .Failed) 1}}audit{{else}}audits{{end}}</span>{{end}}{{if and .Failed .Suggestions}}, {{end}}{{if .Suggestions}}{{len .Suggestions}} {{if eq (len .Suggestions) 1}}suggestion{{else}}suggestions{{end}}{{end}}</summary>
+{{if .Failed}}<h4>Failed audits <span class="mut">(these lower the score)</span></h4>{{range .Failed}}<div class="audit"><b>{{.Title}}</b> <span class="mut">{{label .Category}}{{if .Display}} · {{.Display}}{{end}}</span>{{if .Findings}}<pre class="findings">{{range .Findings}}{{.}}
+{{end}}</pre>{{end}}</div>{{end}}{{end}}
+{{if .Suggestions}}<h4>Suggestions <span class="mut">(no effect on the score)</span></h4>{{range .Suggestions}}<div class="audit"><b>{{.Title}}</b> <span class="mut">{{label .Category}}{{if .Display}} · {{.Display}}{{end}}</span>{{if .Findings}}<pre class="findings">{{range .Findings}}{{.}}
+{{end}}</pre>{{end}}</div>{{end}}{{end}}
+</details></td></tr>{{end}}{{end}}
 </table></div>{{end}}
 </main></body></html>
 `))

@@ -99,8 +99,8 @@ func (a *app) auditCmd() *cobra.Command {
 auditor does: titles, descriptions, headings, canonicals, hreflang, duplicate
 content, broken links and images, redirects, robots.txt, the sitemap, HTTPS
 and the certificate, JavaScript and CSS files, and AI-search signals such as
-llms.txt. The list of issues follows Semrush's Site Audit, limited to what
-can be worked out from the site itself (see: golighthouse checks --audit).
+llms.txt. Everything is worked out from the site itself; the full list of
+issues is in: golighthouse checks --audit.
 
 Issues are errors, warnings or notices. Site health (0-100) is the average
 page score: each kind of error on a page costs it 25 points and each kind of

@@ -93,8 +93,8 @@ func (a *app) rootCmd() *cobra.Command {
   - Lighthouse (performance, accessibility, best practices, SEO) on every
     page it finds in the sitemap or by following links
   - a technical SEO audit of every page (titles, canonicals, hreflang,
-    duplicate content, broken links, redirects, sitemap, HTTPS...), with
-    the errors, warnings and notices of Semrush's Site Audit
+    duplicate content, broken links, redirects, sitemap, HTTPS...),
+    reported as errors, warnings and notices
   - the agent-readiness checks of Cloudflare's "Is Your Site Agent-Ready?"
     scanner: robots.txt, sitemap, Link headers, DNS-AID, Markdown
     negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog,

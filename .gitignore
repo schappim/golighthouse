@@ -8,3 +8,4 @@ golighthouse-report/
 .env
 .env.*
 .DS_Store
+.taste-skill/
