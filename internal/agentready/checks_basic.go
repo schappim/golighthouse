@@ -345,40 +345,68 @@ func checkSearchForAgents(s *scan, r *Result) {
 	}
 	r.detail("markdownAdvertised", mdEndpoint != "")
 
-	// The endpoint itself decides the result. Use the advertised template
-	// when there is one, otherwise the well-known path.
-	template := advertised
-	if template == "" {
-		template = mdEndpoint
-	}
-	searchURL := s.origin + "/.well-known/search?q=about"
-	if template != "" {
+	// The well-known path on the scanned site decides the result, as in
+	// Cloudflare's scanner. An advertised endpoint that lives elsewhere is
+	// tried as well, because agents will follow it, and a broken one is
+	// reported without failing the check.
+	wellKnown := s.origin + "/.well-known/search?q=about"
+	advertisedURL := ""
+	for _, template := range []string{advertised, mdEndpoint} {
+		if template == "" {
+			continue
+		}
 		t := s.resolve(template)
 		for _, ph := range []string{"{query}", "%7Bquery%7D", "{q}"} {
 			t = strings.ReplaceAll(t, ph, "about")
 		}
-		if isHTTPURL(t) {
-			searchURL = t
+		if isHTTPURL(t) && t != wellKnown {
+			advertisedURL = t
+		}
+		break
+	}
+	r.detail("endpoint", strings.SplitN(wellKnown, "?", 2)[0])
+	resp, problem := searchProbe(s, wellKnown)
+	r.detail("contentType", resp.Header.Get("Content-Type"))
+	if problem == "" {
+		r.fetched("GET /.well-known/search", resp, positive, "Search endpoint returned %s results", strings.TrimPrefix(resp.ContentType(), "text/"))
+	} else {
+		r.fetched("GET /.well-known/search", resp, negative, "%s", problem)
+	}
+	advertisedProblem := ""
+	if advertisedURL != "" {
+		aresp, aproblem := searchProbe(s, advertisedURL)
+		advertisedProblem = aproblem
+		r.detail("advertisedEndpointWorks", aproblem == "")
+		if aproblem == "" {
+			r.fetched("GET "+advertisedURL, aresp, positive, "Advertised search endpoint returned results")
+		} else {
+			r.fetched("GET "+advertisedURL, aresp, negative, "Advertised search endpoint does not work: %s", aproblem)
 		}
 	}
-	resp := s.c.Get(s.ctx, searchURL, map[string]string{"Accept": "text/markdown"})
-	label := "GET " + pathOf(searchURL)
-	r.detail("endpoint", strings.SplitN(searchURL, "?", 2)[0])
-	if !resp.OK() {
-		r.fetched(label, resp, negative, "Search endpoint: %s", resp.Describe())
+	switch {
+	case problem == "" && advertisedProblem != "":
+		r.pass("foundAdvertisedBroken", "Site offers Search for Agents at /.well-known/search, but the endpoint it advertises (%s) does not work: %s", strings.SplitN(advertisedURL, "?", 2)[0], advertisedProblem)
+	case problem == "":
+		r.pass("found", "Site offers Search for Agents")
+	case advertisedURL != "" && advertisedProblem == "":
+		r.pass("foundAdvertised", "Site offers Search for Agents at its advertised endpoint (%s); /.well-known/search on this host does not answer", strings.SplitN(advertisedURL, "?", 2)[0])
+	default:
 		r.fail("notFound", "No Search for Agents endpoint found")
-		return
+	}
+}
+
+// searchProbe queries a search endpoint and says what is wrong with the
+// answer, or "" when it looks like search results.
+func searchProbe(s *scan, searchURL string) (*httpx.Response, string) {
+	resp := s.c.Get(s.ctx, searchURL, map[string]string{"Accept": "text/markdown"})
+	if !resp.OK() {
+		return resp, resp.Describe()
 	}
 	hasHeading := bytes.HasPrefix(bytes.TrimSpace(resp.Body), []byte("# Search results for:"))
-	hasAcceptQuery := resp.Header.Get("Accept-Query") != ""
-	r.detail("contentType", resp.Header.Get("Content-Type"))
-	if resp.LooksLikeHTML() || !(hasHeading || hasAcceptQuery) {
-		r.fetched(label, resp, negative, "Response is not recognisable as search results (needs an Accept-Query header or a '# Search results for:' heading)")
-		r.fail("notFound", "No Search for Agents endpoint found")
-		return
+	if resp.LooksLikeHTML() || !(hasHeading || resp.Header.Get("Accept-Query") != "") {
+		return resp, "response is not recognisable as search results (needs an Accept-Query header or a '# Search results for:' heading)"
 	}
-	r.fetched(label, resp, positive, "Search endpoint returned %s results", strings.TrimPrefix(resp.ContentType(), "text/"))
-	r.pass("found", "Site offers Search for Agents")
+	return resp, ""
 }
 
 // llms.txt is not part of Cloudflare's scored checks, but their scanner

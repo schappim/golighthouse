@@ -228,6 +228,28 @@ func TestScanBareSite(t *testing.T) {
 	}
 }
 
+// A site that advertises a search endpoint on another host still passes on
+// its own /.well-known/search, and a broken advertised endpoint is reported.
+func TestSearchAdvertisedElsewhere(t *testing.T) {
+	broken := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(broken.Close)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<html><head><meta name="agent:endpoint" content="%s/.well-known/search?q={query}"></head></html>`, broken.URL)
+	})
+	mux.HandleFunc("/.well-known/search", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown")
+		fmt.Fprint(w, "# Search results for: \"about\"\n")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	res := scanSite(t, srv, Options{Only: []string{"searchForAgents"}}).Get("searchForAgents")
+	if res.Status != Pass || res.Code != "check.searchForAgents.foundAdvertisedBroken" {
+		t.Fatalf("status=%s code=%s message=%s", res.Status, res.Code, res.Message)
+	}
+}
+
 func TestOnlyMarksReportPartial(t *testing.T) {
 	rep := scanSite(t, site(t, false), Options{Only: []string{"robotsTxt", "SITEMAP"}})
 	if len(rep.Ordered()) != 2 || !rep.Partial {
