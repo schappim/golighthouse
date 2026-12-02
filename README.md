@@ -43,6 +43,7 @@ With Homebrew (macOS or Linux):
 
 ```sh
 brew tap schappim/golighthouse
+brew trust schappim/golighthouse     # newer Homebrew asks you to trust third-party taps
 brew install golighthouse
 ```
 
