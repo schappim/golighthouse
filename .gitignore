@@ -1,0 +1,10 @@
+# build output
+bin/
+dist/
+
+# reports written by golighthouse
+golighthouse-report/
+
+.env
+.env.*
+.DS_Store
