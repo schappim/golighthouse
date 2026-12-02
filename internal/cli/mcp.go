@@ -97,6 +97,11 @@ var agentParams = []mcpParam{
 	{Name: "no_browser", Type: "boolean", Desc: "Do not start Chrome (WebMCP is then not checked)", Flag: "--no-browser"},
 }
 
+var auditParams = []mcpParam{
+	{Name: "page", Type: "boolean", Desc: "Audit only this URL instead of the whole site", Flag: "--page"},
+	{Name: "no_external", Type: "boolean", Desc: "Do not request links, images and files on other sites", Flag: "--no-external"},
+}
+
 func joinParams(sets ...[]mcpParam) []mcpParam {
 	var out []mcpParam
 	for _, s := range sets {
@@ -121,8 +126,14 @@ var mcpTools = []mcpTool{
 	{Name: "lighthouse_fix_prompt", Cmd: []string{"lighthouse", "--prompt"}, Text: true,
 		Desc:   "Markdown instructions for fixing a site's Lighthouse results: every failed audit and suggestion with what it means, the pages affected, the offending URLs, elements and source locations, and how to verify. Give it one page URL with page=true, or sample a site with max_pages or per_section.",
 		Params: joinParams([]mcpParam{urlParam, {Name: "page", Type: "boolean", Desc: "Audit only this URL instead of the whole site", Flag: "--page"}}, pageParams, lighthouseParams)},
+	{Name: "site_audit", Cmd: []string{"audit"},
+		Desc:   "Technical SEO audit of every page of a site (no downloads needed): errors, warnings and notices for titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, and AI-search signals. Returns site health and every issue with where it occurs. Sample big sites with max_pages or per_section.",
+		Params: joinParams([]mcpParam{urlParam}, auditParams, pageParams)},
+	{Name: "site_audit_fix_prompt", Cmd: []string{"audit", "--prompt"}, Text: true,
+		Desc:   "Markdown instructions for fixing the issues a site audit finds: what each issue is, why it matters, the pages and links affected, and how to verify the fix.",
+		Params: joinParams([]mcpParam{urlParam}, auditParams, pageParams)},
 	{Name: "site_scan", Cmd: []string{"scan"},
-		Desc:   "Full audit of a site: agent-readiness checks plus Lighthouse on every page, with HTML, Markdown and JSON report files.",
+		Desc:   "Everything for a site: agent-readiness checks, the technical SEO site audit and Lighthouse on every page, with HTML, Markdown and JSON report files.",
 		Params: joinParams([]mcpParam{urlParam}, pageParams, lighthouseParams, agentParams)},
 	{Name: "list_pages", Cmd: []string{"pages"},
 		Desc:   "List the pages of a site that would be audited, from its sitemap or by following links.",

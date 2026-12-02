@@ -52,8 +52,9 @@ func (a *app) scanCmd() *cobra.Command {
 	var df discoverFlags
 	var af agentFlags
 	var lf lhFlags
+	var sf auditFlags
 	var outDir string
-	var open bool
+	var open, skipAudit bool
 	cmd := &cobra.Command{
 		Use:   "scan URL",
 		Short: "Run Lighthouse and the agent-readiness checks across every page of a site",
@@ -81,6 +82,9 @@ was interrupted.`,
 			if err != nil {
 				return err
 			}
+			if err := sf.validate(); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			if outDir == "" {
 				outDir = defaultOutDir(target)
@@ -102,6 +106,11 @@ was interrupted.`,
 			closeBrowser()
 			site.Failures = append(site.Failures, agentFailures(site.Agent, &af)...)
 
+			if !skipAudit {
+				site.Audit = a.runAudit(ctx, target, site.Discovery, &sf)
+				site.Failures = append(site.Failures, auditFailures(site.Audit, &sf)...)
+			}
+
 			site.Lighthouse = a.runLighthouse(ctx, site.Discovery.Pages, outDir, &lf, thresholds, tools)
 			site.Failures = append(site.Failures, lighthouseFailures(site.Lighthouse)...)
 			if ctx.Err() != nil {
@@ -115,6 +124,10 @@ was interrupted.`,
 				p := a.painter()
 				report.AgentText(a.out, site.Agent, p, false)
 				a.printf("\n")
+				if site.Audit != nil {
+					report.AuditText(a.out, site.Audit, p, 3)
+					a.printf("\n")
+				}
 				report.LighthouseText(a.out, site.Lighthouse, p, 25)
 			})
 		},
@@ -122,6 +135,8 @@ was interrupted.`,
 	df.add(cmd)
 	af.add(cmd)
 	lf.add(cmd)
+	sf.add(cmd)
+	cmd.Flags().BoolVar(&skipAudit, "skip-audit", false, "leave out the technical SEO site audit")
 	cmd.Flags().StringVarP(&outDir, "output", "o", "", "directory for the report (default: ./golighthouse-report/<host>)")
 	cmd.Flags().BoolVar(&open, "open", false, "open the HTML report in a browser when done")
 	cmd.Flags().BoolVar(&a.promptOut, "prompt", false, "print the fix list (failures and suggestions with their evidence) as Markdown, to give to a coding agent")
@@ -318,12 +333,16 @@ with --urls-file.`,
 }
 
 func (a *app) checksCmd() *cobra.Command {
-	return &cobra.Command{
+	var auditList bool
+	cmd := &cobra.Command{
 		Use:   "checks",
-		Short: "List every agent-readiness check",
+		Short: "List every agent-readiness check, or with --audit every site audit issue",
 		Long:  "checks lists the agent-readiness checks with their ids (for --only and --skip), whether they count toward the score, and the standard each one follows.",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if auditList {
+				return a.auditCatalog()
+			}
 			all := agentready.Checks()
 			if a.jsonOut {
 				return a.printJSON(map[string]any{"checks": all, "levels": agentready.LevelNames})
@@ -353,6 +372,8 @@ func (a *app) checksCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&auditList, "audit", false, "list the issues of the site audit (golighthouse audit) instead, including the ones it cannot check")
+	return cmd
 }
 
 func toolLines(t *toolchain.Tools) [][2]string {

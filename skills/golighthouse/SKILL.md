@@ -1,6 +1,6 @@
 ---
 name: golighthouse
-description: Audit a website with the `golighthouse` CLI - Lighthouse (performance, accessibility, best practices, SEO) across every page of a site, and the AI agent-readiness checks of Cloudflare's "Is Your Site Agent-Ready?" scanner (robots.txt, sitemap, Link headers, DNS-AID, Markdown negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog, OAuth, Auth.md, MCP Server Card, A2A, Agent Skills, WebMCP, ARD, Poppy, x402, MPP, UCP, ACP). Use when the user asks to run Lighthouse on a site or on all its pages, check or improve a Lighthouse or Core Web Vitals score, find the slowest or worst pages, check whether a site is agent-ready or AI-ready, raise its agent-readiness score or level, fix a failing agent-readiness check, verify such a fix, or gate CI on these scores. Triggers include "run lighthouse", "lighthouse the whole site", "is my site agent ready", "isitagentready", "agent readiness score", "why is DNS-AID failing", "check markdown negotiation on every page", "golighthouse".
+description: Audit a website with the `golighthouse` CLI - Lighthouse (performance, accessibility, best practices, SEO) across every page of a site, a technical SEO site audit with the errors, warnings and notices of Semrush's Site Audit (broken links, redirects, duplicate titles and content, canonicals, hreflang, sitemap, HTTPS), and the AI agent-readiness checks of Cloudflare's "Is Your Site Agent-Ready?" scanner (robots.txt, sitemap, Link headers, DNS-AID, Markdown negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog, OAuth, Auth.md, MCP Server Card, A2A, Agent Skills, WebMCP, ARD, Poppy, x402, MPP, UCP, ACP). Use when the user asks to run Lighthouse on a site or on all its pages, check or improve a Lighthouse or Core Web Vitals score, find the slowest or worst pages, check whether a site is agent-ready or AI-ready, raise its agent-readiness score or level, fix a failing agent-readiness check, verify such a fix, or gate CI on these scores. Also use for an SEO audit or site audit, finding broken links, redirect chains, duplicate titles or content, missing meta descriptions, canonical or hreflang problems. Triggers include "SEO audit", "site audit", "semrush", "broken links", "run lighthouse", "lighthouse the whole site", "is my site agent ready", "isitagentready", "agent readiness score", "why is DNS-AID failing", "check markdown negotiation on every page", "golighthouse".
 compatibility: Needs the golighthouse CLI on PATH (single static binary for macOS, Linux and Windows). Lighthouse runs download Node.js and Lighthouse into golighthouse's cache on first use; agent checks need no downloads. Any agent that can run shell commands can use it.
 ---
 
@@ -17,6 +17,8 @@ Exit codes: 0 success, 1 error, 2 bad usage, 3 the run worked but a `--min-*` th
 | Agent-readiness score, level and failing checks | `golighthouse agent URL` | seconds |
 | Fix list for failing agent checks | `golighthouse agent URL --prompt` | seconds |
 | Re-check one thing after a fix | `golighthouse agent URL --only ID[,ID]` | seconds |
+| Technical SEO audit: errors, warnings, notices | `golighthouse audit URL` | about a second per 10 pages, plus link checks |
+| Fix list for the SEO audit | `golighthouse audit URL --prompt` | as above |
 | Lighthouse on one page | `golighthouse lighthouse URL --page` | 10-30 s |
 | Lighthouse on the site | `golighthouse lighthouse URL` | 10-30 s per page |
 | Fix list for Lighthouse failures and suggestions | `golighthouse lighthouse URL --prompt` (add `--page` for one page) | as above |
@@ -44,6 +46,25 @@ golighthouse checks --json | jq -r '.checks[] | "\(.id)\t\(.category)\t\(.scored
 - After changing the site, verify with `--only`, e.g. `golighthouse agent example.com --only dnsAid`. DNS and CDN changes can take minutes to show.
 - Read the evidence before proposing a fix: it says exactly which request or field failed. Do not guess from the check name.
 - `--all-pages` adds per-page results (`.agent.pages`): Markdown negotiation, a linked Markdown alternate and agent-useful Link headers for every page. Use it when the question is "does every page serve Markdown", and add `--max-pages` or `--per-section` on big sites.
+
+## Site audit (technical SEO)
+
+```bash
+golighthouse audit example.com --json -q | jq '.audit | {health, pages, errors, warnings, notices}'
+golighthouse audit example.com --json -q | jq -r '.audit.issues[] | "\(.severity)\t\(.count)\t\(.id)\t\(.title)"'
+golighthouse audit example.com --json -q | jq '.audit.issues[] | select(.id=="linksBrokenInternal") | .items'
+golighthouse audit example.com --prompt            # every issue: why, fix, where, verify command
+golighthouse audit example.com/pricing --page -v   # one page
+golighthouse checks --audit                        # all issue ids, and the ones not checked
+```
+
+- It covers the issues of Semrush's Site Audit that can be measured from the site: status codes, redirects, titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, llms.txt. No downloads are needed.
+- `.audit.issues[]` has `id`, `title`, `severity` (`error`, `warning`, `notice`), `category`, `why`, `fix`, `count`, `pages` and `items[]` (`url` is the page to look at, `target` the link or file concerned, `detail` the specifics; at most 300 are kept). `.audit.notChecked[]` says what was left out and why.
+- Fix errors first, then warnings. Notices are information and do not lower `health`. An issue on most pages is a template problem: fix it once.
+- A finding names a page and often a target URL. Find the template or content that produces it before editing; do not patch page by page.
+- External links are requested once each; `--no-external` skips other sites. Use it, with `--per-section` or `--max-pages`, for a quick look at a big site. With a limited page list, click depth and orphaned pages are not checked (`.audit.sampled`).
+- CI: `--fail-on error` or `--fail-on warning`, and `--min-health N`, exit with code 3.
+- Wording such as "duplicate content" is a measurement (identical or near-identical text), not a verdict on quality. Judging whether content is well written or "optimized" is your job, not the tool's.
 
 ## Lighthouse
 

@@ -4,6 +4,7 @@ A single, self-contained Go binary that audits a whole website from the
 command line, built for both people and scripts or agents:
 
 - **Lighthouse on every page**: finds the pages from the sitemap (or by following links) and runs the Lighthouse CLI on each one, then reports per-page scores, site-wide averages and the audits that fail most often
+- **Technical SEO site audit**: the errors, warnings and notices of Semrush's Site Audit that can be worked out from the site itself (about 95 of them): titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, llms.txt
 - **AI agent-readiness checks**: every check of Cloudflare's [Is Your Site Agent-Ready?](https://isitagentready.com) scanner, run from your own machine, with the same score, level and per-check evidence
 - **Per-page agent checks**: Markdown negotiation, Markdown alternates, Link headers and WebMCP tools on every page, not only the homepage
 - **Fix instructions**: each failing check says what to change, and `--prompt` prints the lot as Markdown for a coding agent
@@ -86,6 +87,12 @@ golighthouse scan example.com
 golighthouse scan example.com --per-section 3 --open     # sample 3 pages per top-level path
 golighthouse scan example.com --resume                   # continue an interrupted run
 
+# Technical SEO audit only (no downloads)
+golighthouse audit example.com
+golighthouse audit example.com --prompt                  # fix list for a coding agent
+golighthouse audit example.com --per-section 5 --no-external
+golighthouse audit example.com/pricing --page -v         # one page, every finding
+
 # Agent readiness only (a few seconds)
 golighthouse agent example.com
 golighthouse agent example.com -v                        # the evidence behind every check
@@ -106,6 +113,7 @@ golighthouse lighthouse example.com --urls-file pages.txt
 
 # Reference
 golighthouse checks                                      # every agent check and its id
+golighthouse checks --audit                              # every site audit issue, and the ones not checked
 golighthouse doctor                                      # Node.js, Lighthouse and Chrome in use
 ```
 
@@ -140,8 +148,9 @@ golighthouse scan example.com --per-section 3 --prompt > fixes.md
 golighthouse lighthouse example.com/pricing --page --prompt | pbcopy
 ```
 
-It lists the failing agent-readiness checks, then each failed Lighthouse
-audit and suggestion with Lighthouse's explanation and documentation link,
+It lists the failing agent-readiness checks, each site audit issue with why
+it matters, how to fix it and the pages and links affected, then each failed
+Lighthouse audit and suggestion with Lighthouse's explanation and documentation link,
 the pages affected, the evidence (the URLs, elements with their CSS selector
 and HTML snippet, source locations, sizes and estimated savings), a `jq`
 command for the full detail in Lighthouse's own report, and a command to
@@ -165,6 +174,7 @@ straight to the Lighthouse CLI.
 
 ```sh
 golighthouse scan example.com --min-score performance=80,seo=95 --min-agent-score 90 --min-level 4
+golighthouse audit example.com --fail-on error --min-health 90
 ```
 
 | Exit code | Meaning |
@@ -198,6 +208,55 @@ golighthouse agent example.com --json | jq '.agent | {score, level, levelName}'
 golighthouse agent example.com --json | jq -r '.agent.checks[][] | select(.status=="fail") | "\(.id): \(.message)"'
 golighthouse lighthouse example.com --json | jq -r '.lighthouse.pages[] | [.scores.performance, .url] | @tsv' | sort -n
 ```
+
+## The site audit
+
+`golighthouse audit` (also part of `scan`; leave it out with `--skip-audit`)
+fetches every page and reports issues as **errors**, **warnings** and
+**notices**. The list follows
+[Semrush's Site Audit](https://www.semrush.com/kb/542-site-audit-issues-list);
+`golighthouse checks --audit` prints all of it with ids.
+
+| Category | Examples |
+|---|---|
+| Crawlability | 4XX and 5XX pages, pages that cannot be fetched, redirect chains and loops, temporary and permanent redirects, robots.txt and sitemap format errors, wrong pages in the sitemap, www and non-www both serving the site, pages blocked from crawling |
+| On-page SEO | missing, duplicate, too long or too short titles; missing or duplicate meta descriptions; missing or multiple H1; H1 same as title; broken or multiple canonicals; images without alt; underscores, many parameters or 200+ characters in URLs |
+| Content | duplicate content (identical text, or near-identical by fingerprint), low word count, low text-to-HTML ratio |
+| Links | broken internal and external links and images, malformed links, links with no anchor text, nofollow on internal and external links, links to files, pages with one incoming link, orphaned pages, pages more than 3 clicks deep |
+| Technical | no viewport or no width in it, no doctype or charset, meta refresh, frames, plugin content, invalid JSON-LD, broken JavaScript and CSS files |
+| Performance | slow or oversized HTML, uncompressed pages, JavaScript and CSS that is uncompressed, uncached, unminified, too large or in too many files |
+| HTTPS | expiring or misnamed certificate, TLS 1.0/1.1 or weak cipher suites accepted, mixed content, no redirect from HTTP, no HSTS, links from HTTPS pages to HTTP, HTTP URLs in the sitemap |
+| International | invalid hreflang codes, relative or broken hreflang URLs, conflicting hreflang, hreflang that disagrees with the lang attribute, pages with neither |
+| AI search | llms.txt missing or badly formed, very long pages, old Last-Modified dates, little semantic HTML |
+
+**Site health** (0-100) is the average page score: each kind of error on a
+page costs it 25 points and each kind of warning 5. Notices do not count.
+This is golighthouse's own formula, not Semrush's, and the numeric
+thresholds (title length, word count and so on) are its own defaults.
+
+Not checked, and why:
+
+- **AMP validation** (HTML, style and templating issues): needs the AMP validator. AMP pages without a canonical are checked.
+- **Orphaned pages from Google Analytics**: needs Analytics data. Orphaned pages in the sitemap are checked.
+- **Content not optimized**: a judgement about meaning, better made by a language model than by counting words.
+- **Non-descriptive anchor text**: Lighthouse's `link-text` audit covers it (`golighthouse lighthouse`).
+- **SNI support**: cannot be told apart from outside the server.
+
+Things to know:
+
+- External links, images and files are requested once each, up to
+  `--max-external` (2,000). An external URL is called broken only when it
+  returns 404 or 410 or its hostname does not resolve; timeouts and
+  refusals are not counted, because sites often turn automated requests
+  away. `--no-external` skips other sites altogether.
+- Click depth, orphaned pages and "one incoming link" need the whole site,
+  so they are left out when the page list is filtered or limited.
+- Duplicate checks compare only indexable pages (200, not noindex, not
+  canonicalised elsewhere).
+- "Slow load speed" times the HTML download from your machine, with several
+  requests in flight; Lighthouse is the better judge of page speed.
+- "Hreflang language mismatch" compares the page's own hreflang with its
+  `lang` attribute. It does not detect the language of the text.
 
 ## The agent-readiness checks
 
@@ -260,7 +319,7 @@ Claude Desktop:
 
 Use the full path to the binary (`command -v golighthouse`). Tools:
 `agent_scan`, `agent_fix_prompt`, `lighthouse_page`, `lighthouse_site`,
-`lighthouse_fix_prompt`,
+`lighthouse_fix_prompt`, `site_audit`, `site_audit_fix_prompt`,
 `site_scan`, `list_pages`, `list_checks` and `doctor`. Each runs the
 matching CLI command and returns its JSON.
 
@@ -289,6 +348,7 @@ there into each agent's skills folder; `install.sh --skill` downloads it.
 cmd/golighthouse     main package
 internal/cli         commands (cobra) and the MCP server
 internal/agentready  the agent-readiness checks, scoring and levels
+internal/siteaudit   the technical SEO site audit: page analysis, link checks, issues
 internal/browser     headless Chrome over the DevTools protocol (WebMCP)
 internal/crawl       page discovery: sitemaps and link crawling
 internal/lighthouse  runs the Lighthouse CLI and summarises its reports

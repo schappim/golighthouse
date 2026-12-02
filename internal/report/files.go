@@ -12,6 +12,7 @@ import (
 
 	"golighthouse/internal/agentready"
 	"golighthouse/internal/lighthouse"
+	"golighthouse/internal/siteaudit"
 )
 
 // Write saves summary.json, report.md and report.html into dir.
@@ -46,6 +47,9 @@ func Fixes(site *Site) string {
 	var parts []string
 	if site.Agent != nil && !site.Agent.Partial {
 		parts = append(parts, strings.TrimRight(site.Agent.FixPrompt(false), "\n"))
+	}
+	if site.Audit != nil {
+		parts = append(parts, strings.TrimRight(site.Audit.FixPrompt(true), "\n"))
 	}
 	if site.Lighthouse != nil {
 		preset := ""
@@ -145,6 +149,30 @@ func Markdown(site *Site) string {
 		}
 		b.WriteString("\n")
 	}
+	if au := site.Audit; au != nil {
+		fmt.Fprintf(&b, "## Site audit\n\nHealth %d/100. %d pages audited: %d errors, %d warnings, %d notices.\n\n", au.Health, au.Pages, au.Errors, au.Warnings, au.Notices)
+		if len(au.Issues) > 0 {
+			b.WriteString("| Severity | Issue | Found | Pages | Examples |\n|---|---|---|---|---|\n")
+			for _, is := range au.Issues {
+				var ex []string
+				for i, f := range is.Items {
+					if i == 3 {
+						break
+					}
+					ex = append(ex, "`"+mdCell(truncate(findingLine(f), 120))+"`")
+				}
+				fmt.Fprintf(&b, "| %s | %s (`%s`) | %d | %d | %s |\n", is.Severity, mdCell(is.Title), is.ID, is.Count, is.Pages, strings.Join(ex, "<br>"))
+			}
+			b.WriteString("\n")
+		}
+		if len(au.NotChecked) > 0 {
+			b.WriteString("Not checked:\n\n")
+			for _, s := range au.NotChecked {
+				fmt.Fprintf(&b, "- %s: %s\n", s.Title, s.Reason)
+			}
+			b.WriteString("\n")
+		}
+	}
 	if ls := site.Lighthouse; ls != nil {
 		s := ls.Summary
 		fmt.Fprintf(&b, "## Lighthouse\n\n%d pages audited (%s), %d could not be audited.\n\n", s.Audited, s.Preset, s.Failed)
@@ -233,9 +261,18 @@ func scoreClass(v int) string {
 
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"scoreClass": scoreClass,
-	"path":       PathOf,
-	"deref":      func(p *int) int { return *p },
-	"join":       strings.Join,
+	"sevClass": func(s siteaudit.Severity) string {
+		switch s {
+		case siteaudit.Error:
+			return "bad"
+		case siteaudit.Warning:
+			return "mid"
+		}
+		return ""
+	},
+	"path":  PathOf,
+	"deref": func(p *int) int { return *p },
+	"join":  strings.Join,
 }).Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -271,6 +308,7 @@ ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.
 <div class="tiles">
 {{with .Agent}}<div class="tile"><b class="{{scoreClass .Score}}">{{.Score}}</b><span>Agent readiness score</span></div>
 <div class="tile"><b>{{.Level}}<span style="font-size:15px"> / 5</span></b><span>{{.LevelName}}</span></div>{{end}}
+{{with .Audit}}<div class="tile"><b class="{{scoreClass .Health}}">{{.Health}}</b><span>Site health ({{.Errors}} errors, {{.Warnings}} warnings)</span></div>{{end}}
 {{with .Lighthouse}}{{range .Summary.Categories}}<div class="tile"><b class="{{scoreClass .Average}}">{{.Average}}</b><span>{{.Category}} (avg of {{.Pages}})</span></div>{{end}}{{end}}
 {{with .Discovery}}<div class="tile"><b>{{len .Pages}}</b><span>pages ({{.Source}})</span></div>{{end}}
 </div>
@@ -293,6 +331,16 @@ ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.
 {{range $.PageChecks}}<tr><td class="url"><a href="{{.URL}}">{{path .URL}}</a></td>{{if .Error}}<td colspan="4" class="bad">{{.Error}}</td>{{else}}<td>{{if .Markdown}}<span class="st pass">✓</span>{{else}}<span class="st fail">✗</span>{{end}}</td><td>{{if .MarkdownAlt}}✓{{else}}<span class="mut">-</span>{{end}}</td><td>{{join .LinkRelations ", "}}</td>{{if .WebMCPTools}}<td class="num">{{deref .WebMCPTools}}</td>{{end}}{{end}}</tr>{{end}}
 </table></div>{{end}}{{end}}
 
+{{with .Audit}}<h2>Site audit</h2>
+<p class="mut">Health {{.Health}}/100 · {{.Pages}} pages audited · {{.Errors}} errors, {{.Warnings}} warnings, {{.Notices}} notices · {{.LinksChecked}} links and files checked.
+Each kind of error on a page costs it 25 points and each kind of warning 5; notices are for information.{{if .Sampled}} Only part of the site was audited, so click depth and orphaned pages were not checked.{{end}}{{range .Notes}} {{.}}{{end}}</p>
+{{if .Issues}}<div class="wrap"><table><tr><th>Severity</th><th>Issue</th><th class="num">Found</th><th class="num">Pages</th><th>Where</th></tr>
+{{range .Issues}}<tr><td><span class="chip {{sevClass .Severity}}">{{.Severity}}</span></td>
+<td>{{.Title}} <span class="mut">{{.ID}}</span><div class="fix"><b>Why:</b> {{.Why}}<br><b>Fix:</b> {{.Fix}}</div></td>
+<td class="num">{{.Count}}</td><td class="num">{{.Pages}}</td>
+<td><details><summary>{{len .Items}} {{if eq (len .Items) 1}}finding{{else}}findings{{end}}{{if gt .Count (len .Items)}} of {{.Count}}{{end}}</summary><ul class="ev">{{range .Items}}<li><a href="{{.URL}}">{{path .URL}}</a>{{if .Target}} → {{.Target}}{{end}}{{if .Detail}} ({{.Detail}}){{end}}</li>{{end}}</ul></details></td></tr>{{end}}</table></div>
+{{else}}<p>No issues found.</p>{{end}}
+{{if .NotChecked}}<details><summary>{{len .NotChecked}} issues not checked</summary><ul class="ev">{{range .NotChecked}}<li>{{.Title}}: {{.Reason}}</li>{{end}}</ul></details>{{end}}{{end}}
 {{with .Lighthouse}}<h2>Lighthouse</h2>
 <p class="mut">{{.Summary.Audited}} pages audited ({{.Summary.Preset}}){{if .Summary.Failed}}, {{.Summary.Failed}} could not be audited{{end}}. Worst pages first.</p>
 <div class="wrap"><table><tr><th>Category</th><th class="num">Average</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th></tr>

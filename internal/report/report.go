@@ -11,6 +11,7 @@ import (
 	"golighthouse/internal/agentready"
 	"golighthouse/internal/crawl"
 	"golighthouse/internal/lighthouse"
+	"golighthouse/internal/siteaudit"
 	"golighthouse/internal/toolchain"
 )
 
@@ -30,6 +31,7 @@ type Site struct {
 	OutputDir   string             `json:"outputDir,omitempty"`
 	Discovery   *crawl.Result      `json:"discovery,omitempty"`
 	Agent       *agentready.Report `json:"agent,omitempty"`
+	Audit       *siteaudit.Report  `json:"audit,omitempty"`
 	Lighthouse  *LighthouseSection `json:"lighthouse,omitempty"`
 	Toolchain   *toolchain.Tools   `json:"toolchain,omitempty"`
 	Passed      bool               `json:"passed"`
@@ -256,6 +258,65 @@ func LighthouseText(w io.Writer, ls *LighthouseSection, p Painter, maxRows int) 
 			fmt.Fprintf(w, "  %s %s %d < %d  %s\n", p.Red("✗"), v.Category, v.Score, v.Min, PathOf(v.URL))
 		}
 	}
+}
+
+// AuditText prints the site audit: health, then each issue with a few of
+// the places it occurs.
+func AuditText(w io.Writer, rep *siteaudit.Report, p Painter, perIssue int) {
+	fmt.Fprintf(w, "%s  %s\n", p.Bold("Site audit"), rep.URL)
+	fmt.Fprintf(w, "Health %s/100   %s audited   %s, %s, %s\n", p.Bold(strings.TrimSpace(p.Score(rep.Health))), pages(rep.Pages),
+		p.Red(fmt.Sprintf("%d errors", rep.Errors)), p.Yellow(fmt.Sprintf("%d warnings", rep.Warnings)), fmt.Sprintf("%d notices", rep.Notices))
+	if rep.Sampled {
+		fmt.Fprintf(w, "%s\n", p.Dim("Only part of the site was audited, so click depth and orphaned pages were not checked."))
+	}
+	for _, n := range rep.Notes {
+		fmt.Fprintf(w, "%s\n", p.Dim(n))
+	}
+	titles := map[siteaudit.Severity]string{siteaudit.Error: "Errors", siteaudit.Warning: "Warnings", siteaudit.Notice: "Notices (no effect on health)"}
+	for _, sev := range []siteaudit.Severity{siteaudit.Error, siteaudit.Warning, siteaudit.Notice} {
+		first := true
+		for _, is := range rep.Issues {
+			if is.Severity != sev {
+				continue
+			}
+			if first {
+				fmt.Fprintf(w, "\n%s\n", p.Bold(titles[sev]))
+				first = false
+			}
+			count := fmt.Sprintf("%5d", is.Count)
+			switch sev {
+			case siteaudit.Error:
+				count = p.Red(count)
+			case siteaudit.Warning:
+				count = p.Yellow(count)
+			}
+			fmt.Fprintf(w, "  %s  %s %s\n", count, is.Title, p.Dim("("+is.ID+")"))
+			for i, f := range is.Items {
+				if i >= perIssue {
+					fmt.Fprintf(w, "           %s\n", p.Dim(fmt.Sprintf("... %d more", is.Count-perIssue)))
+					break
+				}
+				fmt.Fprintf(w, "           %s\n", p.Dim(truncate(findingLine(f), 150)))
+			}
+		}
+	}
+	if len(rep.Issues) == 0 {
+		fmt.Fprintf(w, "\n%s\n", p.Green("No issues found."))
+	}
+	fmt.Fprintf(w, "\n%s\n", p.Dim(fmt.Sprintf("%d checks passed, %d not checked (golighthouse checks --audit lists them all). %d links and files checked.",
+		len(rep.Passed), len(rep.NotChecked), rep.LinksChecked)))
+}
+
+// findingLine is one finding as "page: target (detail)".
+func findingLine(f siteaudit.Finding) string {
+	s := PathOf(f.URL)
+	if f.Target != "" {
+		s += " -> " + f.Target
+	}
+	if f.Detail != "" {
+		s += "  (" + f.Detail + ")"
+	}
+	return s
 }
 
 func commonAudits(w io.Writer, p *Painter, title string, list []lighthouse.CommonAudit, limit int) {
