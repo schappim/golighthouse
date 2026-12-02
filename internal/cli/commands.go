@@ -33,9 +33,10 @@ func (a *app) finish(site *report.Site, outDir string, open bool, text func()) e
 		}
 	} else {
 		text()
-		if outDir != "" {
+		if outDir != "" && !a.promptOut {
 			a.printf("\nReport: %s\n", filepath.Join(outDir, "report.html"))
 			a.printf("        %s, %s\n", filepath.Join(outDir, "report.md"), filepath.Join(outDir, "summary.json"))
+			a.printf("Fixes:  %s  (give this to a coding agent, or print it with --prompt)\n", filepath.Join(outDir, "fixes.md"))
 		}
 	}
 	if open && outDir != "" {
@@ -107,6 +108,10 @@ was interrupted.`,
 				site.Failures = append(site.Failures, "the run was interrupted; results are partial (re-run with --resume to continue)")
 			}
 			return a.finish(site, outDir, open, func() {
+				if a.promptOut {
+					a.printf("%s", report.Fixes(site))
+					return
+				}
 				p := a.painter()
 				report.AgentText(a.out, site.Agent, p, false)
 				a.printf("\n")
@@ -119,6 +124,7 @@ was interrupted.`,
 	lf.add(cmd)
 	cmd.Flags().StringVarP(&outDir, "output", "o", "", "directory for the report (default: ./golighthouse-report/<host>)")
 	cmd.Flags().BoolVar(&open, "open", false, "open the HTML report in a browser when done")
+	cmd.Flags().BoolVar(&a.promptOut, "prompt", false, "print the fix list (failures and suggestions with their evidence) as Markdown, to give to a coding agent")
 	return cmd
 }
 
@@ -256,6 +262,10 @@ golighthouse's cache on first use (see: golighthouse doctor).`,
 				site.Failures = append(site.Failures, "the run was interrupted; results are partial (re-run with --resume to continue)")
 			}
 			return a.finish(site, outDir, open, func() {
+				if a.promptOut {
+					a.printf("%s", report.Fixes(site))
+					return
+				}
 				report.LighthouseText(a.out, site.Lighthouse, a.painter(), 40)
 			})
 		},
@@ -266,6 +276,7 @@ golighthouse's cache on first use (see: golighthouse doctor).`,
 	fl.BoolVar(&onePage, "page", false, "audit only the URL given, not the whole site")
 	fl.StringVarP(&outDir, "output", "o", "", "directory for the report (default: ./golighthouse-report/<host>)")
 	fl.BoolVar(&open, "open", false, "open the HTML report in a browser when done")
+	fl.BoolVar(&a.promptOut, "prompt", false, "print the fix list (failures and suggestions with their evidence) as Markdown, to give to a coding agent")
 	return cmd
 }
 

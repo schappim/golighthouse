@@ -31,6 +31,7 @@ const (
 // app carries global flags shared by every command.
 type app struct {
 	version   string
+	promptOut bool // print the fix list instead of the summary
 	jsonOut   bool
 	quiet     bool
 	noColor   bool

@@ -59,20 +59,28 @@ type Audit struct {
 	Category string `json:"category"`
 	Score    int    `json:"score"`
 	Display  string `json:"display,omitempty"`
+	// Description is Lighthouse's explanation, with its "learn more" link.
+	Description string `json:"description,omitempty"`
+	// Findings are the items Lighthouse flagged: URLs, elements, savings.
+	Findings []string `json:"findings,omitempty"`
 }
 
 // Page is the Lighthouse result of one page.
 type Page struct {
-	URL        string            `json:"url"`
-	FinalURL   string            `json:"finalUrl,omitempty"`
-	Scores     map[string]int    `json:"scores,omitempty"` // category -> 0..100
-	Metrics    map[string]Metric `json:"metrics,omitempty"`
-	Failed     []Audit           `json:"failedAudits,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Report     string            `json:"report,omitempty"`
-	HTMLReport string            `json:"htmlReport,omitempty"`
-	DurationMs int64             `json:"durationMs"`
-	Reused     bool              `json:"reused,omitempty"`
+	URL      string            `json:"url"`
+	FinalURL string            `json:"finalUrl,omitempty"`
+	Scores   map[string]int    `json:"scores,omitempty"` // category -> 0..100
+	Metrics  map[string]Metric `json:"metrics,omitempty"`
+	// Failed audits cost the page score. Suggestions are Lighthouse's
+	// unweighted insights and diagnostics: room to improve that does not
+	// lower any score.
+	Failed      []Audit `json:"failedAudits,omitempty"`
+	Suggestions []Audit `json:"suggestions,omitempty"`
+	Error       string  `json:"error,omitempty"`
+	Report      string  `json:"report,omitempty"`
+	HTMLReport  string  `json:"htmlReport,omitempty"`
+	DurationMs  int64   `json:"durationMs"`
+	Reused      bool    `json:"reused,omitempty"`
 }
 
 // metricAudits maps the audits that are lab metrics to short names.
@@ -103,6 +111,8 @@ type lhr struct {
 		ScoreDisplayMode string   `json:"scoreDisplayMode"`
 		DisplayValue     string   `json:"displayValue"`
 		NumericValue     *float64 `json:"numericValue"`
+		Description      string   `json:"description"`
+		Details          any      `json:"details"`
 	} `json:"audits"`
 }
 
@@ -124,7 +134,7 @@ func ParseReport(raw []byte, page *Page) error {
 	}
 	page.Scores = map[string]int{}
 	page.Metrics = map[string]Metric{}
-	page.Failed = nil
+	page.Failed, page.Suggestions = nil, nil
 	seen := map[string]bool{}
 	for cat, c := range r.Categories {
 		if c.Score != nil {
@@ -139,22 +149,34 @@ func ParseReport(raw []byte, page *Page) error {
 			case "informative", "notApplicable", "manual", "error":
 				continue
 			}
-			// Performance diagnostics carry no weight; keep only what moved the score there.
-			if cat == "performance" && ref.Weight == 0 && *a.Score >= 0.5 {
+			// An audit with no weight cannot lower the category score, so
+			// it is a suggestion; minor ones are left out.
+			if ref.Weight == 0 && *a.Score >= 0.5 {
 				continue
 			}
 			if *a.Score < 0.9 {
 				seen[cat+"/"+ref.ID] = true
-				page.Failed = append(page.Failed, Audit{ID: ref.ID, Title: a.Title, Category: cat, Score: int(math.Round(*a.Score * 100)), Display: a.DisplayValue})
+				audit := Audit{ID: ref.ID, Title: a.Title, Category: cat, Score: int(math.Round(*a.Score * 100)), Display: strings.ReplaceAll(a.DisplayValue, "\u00a0", " "),
+					Description: a.Description, Findings: findings(a.Details)}
+				if ref.Weight == 0 {
+					page.Suggestions = append(page.Suggestions, audit)
+				} else {
+					page.Failed = append(page.Failed, audit)
+				}
 			}
 		}
 	}
-	sort.Slice(page.Failed, func(i, j int) bool {
-		if page.Failed[i].Category != page.Failed[j].Category {
-			return page.Failed[i].Category < page.Failed[j].Category
-		}
-		return page.Failed[i].Score < page.Failed[j].Score
-	})
+	for _, list := range [][]Audit{page.Failed, page.Suggestions} {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Category != list[j].Category {
+				return list[i].Category < list[j].Category
+			}
+			if list[i].Score != list[j].Score {
+				return list[i].Score < list[j].Score
+			}
+			return list[i].ID < list[j].ID
+		})
+	}
 	for _, m := range metricAudits {
 		if a, ok := r.Audits[m.ID]; ok && a.NumericValue != nil {
 			page.Metrics[m.Key] = Metric{Value: math.Round(*a.NumericValue*1000) / 1000, Display: strings.ReplaceAll(a.DisplayValue, " ", " ")}
@@ -354,7 +376,7 @@ type CategoryStats struct {
 	Pages    int    `json:"pages"`
 }
 
-// CommonAudit is an audit that failed on several pages.
+// CommonAudit is an audit that failed, or was suggested, on several pages.
 type CommonAudit struct {
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
@@ -372,6 +394,7 @@ type Summary struct {
 	Version    string          `json:"lighthouseVersion,omitempty"`
 	Categories []CategoryStats `json:"categories"`
 	Common     []CommonAudit   `json:"commonFailedAudits"`
+	Suggested  []CommonAudit   `json:"commonSuggestions"`
 	Slowest    []string        `json:"lowestPerformance,omitempty"`
 }
 
@@ -382,7 +405,19 @@ func Summarize(pages []Page, categories []string, preset string) *Summary {
 	}
 	s := &Summary{Pages: len(pages), Preset: preset, Categories: []CategoryStats{}, Common: []CommonAudit{}}
 	scores := map[string][]int{}
-	common := map[string]*CommonAudit{}
+	common, suggested := map[string]*CommonAudit{}, map[string]*CommonAudit{}
+	count := func(into map[string]*CommonAudit, a Audit, pageURL string) {
+		key := a.Category + "/" + a.ID
+		c := into[key]
+		if c == nil {
+			c = &CommonAudit{ID: a.ID, Title: a.Title, Category: a.Category}
+			into[key] = c
+		}
+		c.Pages++
+		if len(c.Examples) < 3 {
+			c.Examples = append(c.Examples, pageURL)
+		}
+	}
 	for _, p := range pages {
 		if p.Error != "" {
 			s.Failed++
@@ -393,16 +428,10 @@ func Summarize(pages []Page, categories []string, preset string) *Summary {
 			scores[cat] = append(scores[cat], v)
 		}
 		for _, a := range p.Failed {
-			key := a.Category + "/" + a.ID
-			c := common[key]
-			if c == nil {
-				c = &CommonAudit{ID: a.ID, Title: a.Title, Category: a.Category}
-				common[key] = c
-			}
-			c.Pages++
-			if len(c.Examples) < 3 {
-				c.Examples = append(c.Examples, p.URL)
-			}
+			count(common, a, p.URL)
+		}
+		for _, a := range p.Suggestions {
+			count(suggested, a, p.URL)
 		}
 	}
 	for _, cat := range categories {
@@ -418,16 +447,23 @@ func Summarize(pages []Page, categories []string, preset string) *Summary {
 		s.Categories = append(s.Categories, CategoryStats{Category: cat, Average: int(math.Round(float64(sum) / float64(len(vals)))),
 			Median: vals[len(vals)/2], Min: vals[0], Max: vals[len(vals)-1], Pages: len(vals)})
 	}
-	for _, c := range common {
-		s.Common = append(s.Common, *c)
-	}
-	sort.Slice(s.Common, func(i, j int) bool {
-		if s.Common[i].Pages != s.Common[j].Pages {
-			return s.Common[i].Pages > s.Common[j].Pages
-		}
-		return s.Common[i].Category+s.Common[i].ID < s.Common[j].Category+s.Common[j].ID
-	})
+	s.Common, s.Suggested = ranked(common), ranked(suggested)
 	return s
+}
+
+// ranked lists audits by how many pages they affect, most first.
+func ranked(m map[string]*CommonAudit) []CommonAudit {
+	out := []CommonAudit{}
+	for _, c := range m {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pages != out[j].Pages {
+			return out[i].Pages > out[j].Pages
+		}
+		return out[i].Category+out[i].ID < out[j].Category+out[j].ID
+	})
+	return out
 }
 
 // Threshold is a minimum category score.

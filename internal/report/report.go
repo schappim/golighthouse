@@ -245,16 +245,8 @@ func LighthouseText(w io.Writer, ls *LighthouseSection, p Painter, maxRows int) 
 			fmt.Fprintf(w, "   %-7s %-7s %-6s  %s\n", pg.Metrics["lcp"].Display, pg.Metrics["tbt"].Display, pg.Metrics["cls"].Display, PathOf(pg.URL))
 		}
 	}
-	if len(s.Common) > 0 {
-		fmt.Fprintf(w, "\n  %s\n", p.Bold("Most common failed audits"))
-		for i, c := range s.Common {
-			if i >= 12 {
-				fmt.Fprintf(w, "  %s\n", p.Dim(fmt.Sprintf("... %d more in the report files", len(s.Common)-12)))
-				break
-			}
-			fmt.Fprintf(w, "  %10s  %-14s %s\n", pages(c.Pages), c.Category, c.Title)
-		}
-	}
+	commonAudits(w, &p, "Most common failed audits (these lower the score)", s.Common, 12)
+	commonAudits(w, &p, "Most common suggestions (no effect on the score)", s.Suggested, 8)
 	if len(ls.Violations) > 0 {
 		fmt.Fprintf(w, "\n  %s\n", p.Red(fmt.Sprintf("%d page scores are below the --min-score thresholds", len(ls.Violations))))
 		for i, v := range ls.Violations {
@@ -263,6 +255,20 @@ func LighthouseText(w io.Writer, ls *LighthouseSection, p Painter, maxRows int) 
 			}
 			fmt.Fprintf(w, "  %s %s %d < %d  %s\n", p.Red("✗"), v.Category, v.Score, v.Min, PathOf(v.URL))
 		}
+	}
+}
+
+func commonAudits(w io.Writer, p *Painter, title string, list []lighthouse.CommonAudit, limit int) {
+	if len(list) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n  %s\n", p.Bold(title))
+	for i, c := range list {
+		if i >= limit {
+			fmt.Fprintf(w, "  %s\n", p.Dim(fmt.Sprintf("... %d more in the report files", len(list)-limit)))
+			break
+		}
+		fmt.Fprintf(w, "  %10s  %-14s %s\n", pages(c.Pages), c.Category, c.Title)
 	}
 }
 

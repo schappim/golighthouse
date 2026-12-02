@@ -29,11 +29,32 @@ func Write(dir string, site *Site) error {
 	if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte(Markdown(site)), 0o644); err != nil {
 		return err
 	}
+	if err := os.WriteFile(filepath.Join(dir, "fixes.md"), []byte(Fixes(site)), 0o644); err != nil {
+		return err
+	}
 	page, err := HTML(site)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "report.html"), page, 0o644)
+}
+
+// Fixes is everything worth fixing, written for a coding agent: failing
+// agent-readiness checks, failed Lighthouse audits and suggestions, each
+// with the evidence needed to find and fix the cause.
+func Fixes(site *Site) string {
+	var parts []string
+	if site.Agent != nil && !site.Agent.Partial {
+		parts = append(parts, strings.TrimRight(site.Agent.FixPrompt(false), "\n"))
+	}
+	if site.Lighthouse != nil {
+		preset := ""
+		if site.Lighthouse.Summary != nil {
+			preset = site.Lighthouse.Summary.Preset
+		}
+		parts = append(parts, strings.TrimRight(lighthouse.FixPrompt(site.URL, site.Lighthouse.Pages, preset), "\n"))
+	}
+	return strings.Join(parts, "\n\n") + "\n"
 }
 
 func statusWord(st agentready.Status) string {
@@ -133,9 +154,18 @@ func Markdown(site *Site) string {
 			cats = append(cats, c.Category)
 			fmt.Fprintf(&b, "| %s | %d | %d | %d | %d |\n", c.Category, c.Average, c.Median, c.Min, c.Max)
 		}
-		if len(s.Common) > 0 {
-			b.WriteString("\n### Most common failed audits\n\n| Pages | Category | Audit | Example |\n|---|---|---|---|\n")
-			for _, c := range s.Common {
+		for _, group := range []struct {
+			title string
+			list  []lighthouse.CommonAudit
+		}{
+			{"Most common failed audits\n\nThese lower the category score.", s.Common},
+			{"Most common suggestions\n\nLighthouse insights that do not affect any score.", s.Suggested},
+		} {
+			if len(group.list) == 0 {
+				continue
+			}
+			b.WriteString("\n### " + group.title + "\n\n| Pages | Category | Audit | Example |\n|---|---|---|---|\n")
+			for _, c := range group.list {
 				fmt.Fprintf(&b, "| %d | %s | %s (`%s`) | `%s` |\n", c.Pages, c.Category, mdCell(c.Title), c.ID, PathOf(c.Examples[0]))
 			}
 		}
@@ -236,6 +266,7 @@ ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.
 </style></head><body><main>
 <h1>golighthouse report</h1>
 <p class="meta"><a href="{{.URL}}">{{.URL}}</a> · {{.GeneratedAt}} · golighthouse {{.Version}}</p>
+<p class="mut">Fix list for a coding agent, with the evidence for every failure and suggestion: <a href="fixes.md">fixes.md</a></p>
 {{if .Failures}}<div class="fail-box"><b>Result: failed</b><ul>{{range .Failures}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
 <div class="tiles">
 {{with .Agent}}<div class="tile"><b class="{{scoreClass .Score}}">{{.Score}}</b><span>Agent readiness score</span></div>
@@ -266,16 +297,22 @@ ul.ev{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mut)}ul.ev li.
 <p class="mut">{{.Summary.Audited}} pages audited ({{.Summary.Preset}}){{if .Summary.Failed}}, {{.Summary.Failed}} could not be audited{{end}}. Worst pages first.</p>
 <div class="wrap"><table><tr><th>Category</th><th class="num">Average</th><th class="num">Median</th><th class="num">Min</th><th class="num">Max</th></tr>
 {{range .Summary.Categories}}<tr><td>{{.Category}}</td><td class="num"><span class="chip {{scoreClass .Average}}">{{.Average}}</span></td><td class="num">{{.Median}}</td><td class="num">{{.Min}}</td><td class="num">{{.Max}}</td></tr>{{end}}</table></div>
+{{if .Summary.Suggested}}<h3>Most common suggestions</h3>
+<p class="mut">Lighthouse insights and diagnostics. They do not affect any score.</p>
+<div class="wrap"><table><tr><th class="num">Pages</th><th>Category</th><th>Suggestion</th><th>Examples</th></tr>
+{{range .Summary.Suggested}}<tr><td class="num">{{.Pages}}</td><td>{{.Category}}</td><td>{{.Title}} <span class="mut">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
 {{if .Summary.Common}}<h3>Most common failed audits</h3>
+<p class="mut">These lower the category score.</p>
 <div class="wrap"><table><tr><th class="num">Pages</th><th>Category</th><th>Audit</th><th>Example</th></tr>
 {{range .Summary.Common}}<tr><td class="num">{{.Pages}}</td><td>{{.Category}}</td><td>{{.Title}} <span class="mut">{{.ID}}</span></td><td class="url">{{range .Examples}}{{path .}}<br>{{end}}</td></tr>{{end}}</table></div>{{end}}
 <h3>Pages</h3>
-<div class="wrap"><table><tr><th>Page</th>{{range $.CatShort}}<th class="num">{{.}}</th>{{end}}<th class="num">LCP</th><th class="num">TBT</th><th class="num">CLS</th><th>Failed audits</th></tr>
+<div class="wrap"><table><tr><th>Page</th>{{range $.CatShort}}<th class="num">{{.}}</th>{{end}}<th class="num">LCP</th><th class="num">TBT</th><th class="num">CLS</th><th>Failed audits</th><th>Suggestions</th></tr>
 {{range $.Pages}}<tr><td class="url"><a href="{{.URL}}">{{.Path}}</a>{{if .Report}}<br><a class="mut" href="{{.Report}}">Lighthouse report</a>{{end}}</td>
 {{if .Error}}<td colspan="{{len $.CatShort}}" class="bad">{{.Error}}</td><td></td><td></td><td></td><td></td>{{else}}
 {{range .Cells}}<td class="num">{{if .Has}}<span class="chip {{scoreClass .Value}}">{{.Value}}</span>{{else}}-{{end}}</td>{{end}}
 <td class="num">{{(index .Metrics "lcp").Display}}</td><td class="num">{{(index .Metrics "tbt").Display}}</td><td class="num">{{(index .Metrics "cls").Display}}</td>
-<td>{{if .Failed}}<details><summary>{{len .Failed}} failed</summary><ul class="ev">{{range .Failed}}<li>{{.Category}}: {{.Title}}{{if .Display}} ({{.Display}}){{end}}</li>{{end}}</ul></details>{{else}}<span class="mut">none</span>{{end}}</td>{{end}}</tr>{{end}}
+<td>{{if .Failed}}<details><summary>{{len .Failed}} failed</summary><ul class="ev">{{range .Failed}}<li>{{.Category}}: {{.Title}}{{if .Display}} ({{.Display}}){{end}}{{if .Findings}}<ul class="ev">{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul></details>{{else}}<span class="mut">none</span>{{end}}</td>
+<td>{{if .Suggestions}}<details><summary>{{len .Suggestions}} {{if eq (len .Suggestions) 1}}suggestion{{else}}suggestions{{end}}</summary><ul class="ev">{{range .Suggestions}}<li>{{.Category}}: {{.Title}}{{if .Display}} ({{.Display}}){{end}}{{if .Findings}}<ul class="ev">{{range .Findings}}<li>{{.}}</li>{{end}}</ul>{{end}}</li>{{end}}</ul></details>{{else}}<span class="mut">none</span>{{end}}</td>{{end}}</tr>{{end}}
 </table></div>{{end}}
 </main></body></html>
 `))

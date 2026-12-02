@@ -127,6 +127,27 @@ crawled by following same-site links, obeying `robots.txt`.
 | `--include GLOB`, `--exclude GLOB` | filter by path; `*` matches anything |
 | `--urls-file FILE` | use this list (one URL per line, `-` for stdin) |
 
+The report separates **failed audits**, which lower a category score, from
+**suggestions**: Lighthouse's unweighted insights (for example
+"Render-blocking requests"), which a page scoring 100 can still have.
+
+### Fix list for a coding agent
+
+Every run writes `fixes.md`, and `--prompt` prints it instead of the summary:
+
+```sh
+golighthouse scan example.com --per-section 3 --prompt > fixes.md
+golighthouse lighthouse example.com/pricing --page --prompt | pbcopy
+```
+
+It lists the failing agent-readiness checks, then each failed Lighthouse
+audit and suggestion with Lighthouse's explanation and documentation link,
+the pages affected, the evidence (the URLs, elements with their CSS selector
+and HTML snippet, source locations, sizes and estimated savings), a `jq`
+command for the full detail in Lighthouse's own report, and a command to
+verify the fix. Pages that share the same evidence are grouped, so a problem
+in a shared layout appears once.
+
 Lighthouse takes 10 to 30 seconds a page, so a large site takes hours.
 Ctrl-C stops cleanly and writes the report for what finished; `--resume`
 picks up where it stopped by reusing the reports already on disk.
@@ -161,6 +182,7 @@ with `-o`); `agent` writes there only when given `-o`.
 ```
 report.html      everything on one page
 report.md        the same as Markdown
+fixes.md         failures and suggestions with their evidence, for a coding agent
 summary.json     the full result, as printed by --json
 lighthouse/      Lighthouse's own JSON and HTML report for every page
 ```
@@ -238,6 +260,7 @@ Claude Desktop:
 
 Use the full path to the binary (`command -v golighthouse`). Tools:
 `agent_scan`, `agent_fix_prompt`, `lighthouse_page`, `lighthouse_site`,
+`lighthouse_fix_prompt`,
 `site_scan`, `list_pages`, `list_checks` and `doctor`. Each runs the
 matching CLI command and returns its JSON.
 

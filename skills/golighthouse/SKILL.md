@@ -19,6 +19,7 @@ Exit codes: 0 success, 1 error, 2 bad usage, 3 the run worked but a `--min-*` th
 | Re-check one thing after a fix | `golighthouse agent URL --only ID[,ID]` | seconds |
 | Lighthouse on one page | `golighthouse lighthouse URL --page` | 10-30 s |
 | Lighthouse on the site | `golighthouse lighthouse URL` | 10-30 s per page |
+| Fix list for Lighthouse failures and suggestions | `golighthouse lighthouse URL --prompt` (add `--page` for one page) | as above |
 | Everything, with report files | `golighthouse scan URL` | as above |
 | See which pages would be audited | `golighthouse pages URL` | seconds |
 
@@ -56,7 +57,9 @@ golighthouse lighthouse example.com --json -q | jq '.lighthouse.summary.commonFa
 - First find out how big the job is: `golighthouse pages URL | wc -l`. At 10-30 seconds a page, hundreds of pages take hours. For a quick picture use `--per-section 3` (three pages of every top-level path, which covers each template) or `--max-pages N`; tell the user you sampled.
 - For long runs, run in the background and use `--resume` to continue; finished pages are reused from the output directory.
 - `.lighthouse.summary.commonFailedAudits` is the place to start: an audit failing on most pages is a template problem with one fix.
-- `.lighthouse.pages[]` has `scores` (0-100 per category), `metrics` (`lcp`, `fcp`, `tbt`, `cls`, `si`, each with `value` and `display`), `failedAudits[]`, `report` and `htmlReport` paths, or `error`.
+- Failed audits lower the score; `suggestions` (and `.lighthouse.summary.commonSuggestions`) are Lighthouse's unweighted insights such as "Render-blocking requests" or "Network dependency tree". A page can score 100 and still have suggestions: do not call them failures, and only pursue them when the user wants to go further.
+- To fix things, start from `--prompt` (also written as `fixes.md` in the report directory): for each failed audit and suggestion it gives Lighthouse's explanation, the pages affected, the evidence (URLs, elements with CSS selector and HTML snippet, source locations, savings), a `jq` command for the full detail and a verify command. In JSON the same evidence is `failedAudits[].findings` and `suggestions[].findings`, with `description`. Trace each URL or selector to the file in the codebase that produces it before editing, and re-run the verify command afterwards.
+- `.lighthouse.pages[]` has `scores` (0-100 per category), `metrics` (`lcp`, `fcp`, `tbt`, `cls`, `si`, each with `value` and `display`), `failedAudits[]`, `suggestions[]`, `report` and `htmlReport` paths, or `error`.
 - Default is mobile emulation with throttling, as in PageSpeed Insights; add `--preset desktop` when the user asks about desktop. Scores vary a few points between runs: do not chase a 2-point difference, and keep `--workers` at 1 when performance numbers matter.
 - The first run downloads Node.js and Lighthouse (about a minute). `golighthouse doctor` shows what is installed.
 
