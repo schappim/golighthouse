@@ -151,7 +151,7 @@ func site(t *testing.T, bare bool) *httptest.Server {
 	text("/llms.txt", "text/plain", "# Site\n")
 	text("/.well-known/http-message-signatures-directory", "application/http-message-signatures-directory+json", `{"keys":[{"kty":"OKP","crv":"Ed25519","x":"abc"}]}`)
 	text("/.well-known/api-catalog", "application/linkset+json", `{"linkset":[{"anchor":"BASE/api","service-desc":[{"href":"BASE/openapi.json"}]}]}`)
-	text("/.well-known/oauth-authorization-server", "application/json", `{"issuer":"BASE","token_endpoint":"BASE/token"}`)
+	text("/.well-known/oauth-authorization-server", "application/json", `{"issuer":"BASE","token_endpoint":"BASE/token","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/agent/identity","revocation_uri":"BASE/oauth/revoke","events_supported":["https://schemas.workos.com/agent-auth/events/revocation"],"identity_types_supported":["identity_assertion"],"identity_assertion":{"assertion_types_supported":["urn:ietf:params:oauth:token-type:id-jag"],"credential_types_supported":["access_token"]}}}`)
 	text("/.well-known/oauth-protected-resource", "application/json", `{"resource":"BASE","authorization_servers":["BASE"]}`)
 	text("/auth.md", "text/markdown", "# auth.md for Test\n\nPOST /auth/login to sign in.\n")
 	text("/.well-known/mcp/server-card.json", "application/json", `{"serverInfo":{"name":"test","version":"1.0.0"},"transport":{"type":"streamable-http","url":"BASE/mcp"},"capabilities":{"tools":{}}}`)
@@ -304,5 +304,63 @@ func TestScanPages(t *testing.T) {
 	}
 	if sum.Results[1].Error == "" {
 		t.Error("a 404 page should carry an error")
+	}
+}
+
+// The agent_auth rules of Cloudflare's scanner. The first case is the
+// metadata isitquantumready.com served when Cloudflare reported "auth.md
+// exists but agent_auth metadata was not found".
+func TestAuthMdAgentAuth(t *testing.T) {
+	const cloudflareFailed = `{"skill":"BASE/auth.md","register_uri":"BASE/agent/identity","claim_uri":"BASE/agent/identity/claim","revocation_uri":"BASE/oauth/revoke","identity_types_supported":["service_auth","identity_assertion"],"identity_assertion":{"assertion_types_supported":["verified_email"]},"credential_types_supported":["access_token","identity_assertion"]}`
+	for _, tc := range []struct {
+		name, as, status, wantStep string
+	}{
+		{"credential types outside identity_assertion", `{"issuer":"BASE","agent_auth":` + cloudflareFailed + `}`, "fail", "identity_assertion requires identity_assertion.credential_types_supported"},
+		{"verified email complete", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","claim_uri":"BASE/c","identity_types_supported":["service_auth","identity_assertion"],"identity_assertion":{"assertion_types_supported":["verified_email"],"credential_types_supported":["access_token"]}}}`, "pass", "identity_assertion (verified email)"},
+		{"verified email without claim_uri", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","identity_types_supported":["identity_assertion"],"identity_assertion":{"assertion_types_supported":["verified_email"],"credential_types_supported":["access_token"]}}}`, "fail", "verified_email requires agent_auth.claim_uri"},
+		{"ID-JAG without revocation warns but passes", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","identity_types_supported":["identity_assertion"],"identity_assertion":{"assertion_types_supported":["urn:ietf:params:oauth:token-type:id-jag"],"credential_types_supported":["access_token"]}}}`, "pass", "no revocation_uri for ID-JAG"},
+		{"anonymous complete", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","claim_uri":"BASE/c","identity_types_supported":["anonymous"],"anonymous":{"credential_types_supported":["access_token"]}}}`, "pass", "anonymous"},
+		{"service_auth alone is not a complete method", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","identity_types_supported":["service_auth"]}}`, "fail", "no complete registration method"},
+		{"missing register_uri", `{"issuer":"BASE","agent_auth":{"skill":"BASE/auth.md","claim_uri":"BASE/c","identity_types_supported":["anonymous"],"anonymous":{"credential_types_supported":["access_token"]}}}`, "fail", "agent_auth.register_uri is missing"},
+		{"issuer not advertised", `{"issuer":"https://other.example","agent_auth":{"skill":"BASE/auth.md","register_uri":"BASE/r","claim_uri":"BASE/c","identity_types_supported":["anonymous"],"anonymous":{"credential_types_supported":["access_token"]}}}`, "fail", "is not one of the Protected Resource Metadata's authorization_servers"},
+		{"no agent_auth block", `{"issuer":"BASE"}`, "fail", "no agent_auth block"},
+		{"no OAuth metadata: self-contained auth.md is enough", "", "pass", "Documents 1 endpoint"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var base string
+			mux := http.NewServeMux()
+			mux.HandleFunc("/auth.md", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+				fmt.Fprint(w, "# example auth.md\n\nPOST /agent/identity to register.\n")
+			})
+			if tc.as != "" {
+				mux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, `{"resource":"%s","authorization_servers":["%s"]}`, base, base)
+				})
+				mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, strings.ReplaceAll(tc.as, "BASE", base))
+				})
+			}
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			base = srv.URL
+			rep := scanSite(t, srv, Options{Only: []string{"authMd"}})
+			res := rep.Ordered()[0]
+			if string(res.Status) != tc.status {
+				t.Errorf("status %s (%s), want %s", res.Status, res.Message, tc.status)
+			}
+			if tc.status == "fail" && res.Message != "auth.md exists but agent_auth metadata was not found" {
+				t.Errorf("message %q", res.Message)
+			}
+			var steps []string
+			for _, ev := range res.Evidence {
+				steps = append(steps, ev.Finding.Summary)
+			}
+			if !strings.Contains(strings.Join(steps, "\n"), tc.wantStep) {
+				t.Errorf("no step mentions %q:\n%s", tc.wantStep, strings.Join(steps, "\n"))
+			}
+		})
 	}
 }

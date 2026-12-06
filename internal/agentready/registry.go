@@ -103,7 +103,7 @@ var registry = []Check{
 	{ID: "authMd", Name: "Auth.md agent registration", Category: CatDiscovery, Optional: true, Run: checkAuthMd,
 		Summary: "/auth.md explains to an agent how to register and authenticate",
 		Spec:    "https://workos.com/auth-md",
-		Fix:     `Serve /auth.md as Markdown with an H1 containing "auth.md". Describe who it is for, the registration or sign-in endpoints (as METHOD /path), the supported methods and how to use the credential. Back it with OAuth Protected Resource Metadata and Authorization Server metadata carrying an agent_auth block (skill, register_uri, identity_types_supported).`},
+		Fix:     `Serve /auth.md at the site root as Markdown with an H1 containing "auth.md" and the agent registration instructions, publish /.well-known/oauth-protected-resource, and include an agent_auth block in /.well-known/oauth-authorization-server with skill, register_uri, identity_types_supported and at least one complete method: for identity_assertion, identity_assertion.assertion_types_supported (urn:ietf:params:oauth:token-type:id-jag or verified_email) and identity_assertion.credential_types_supported, plus claim_uri for verified_email and revocation_uri for ID-JAG; for anonymous, anonymous.credential_types_supported and claim_uri. Without OAuth metadata, keep /auth.md self-contained instead (audience, registration endpoints as METHOD /path, methods, credential use). Guide: https://isitagentready.com/.well-known/agent-skills/auth-md/SKILL.md`},
 	{ID: "mcpServerCard", Name: "MCP Server Card", Category: CatDiscovery, Scored: true, Run: checkMCPServerCard,
 		Summary: "A server card at /.well-known/mcp/server-card.json (SEP-1649)",
 		Spec:    "https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2127",

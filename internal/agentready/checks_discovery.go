@@ -177,59 +177,171 @@ func checkAuthMd(s *scan, r *Result) {
 	}
 	r.detail("registrationEndpoints", endpoints)
 	if len(endpoints) > 0 {
-		r.step("parse", "Detect self-contained Auth.md flow", positive, "Documents %s", plural(len(endpoints), "endpoint", "endpoints"))
+		r.step("parse", "Detect self-contained Auth.md registration flow", positive, "Documents %s", plural(len(endpoints), "endpoint", "endpoints"))
 	} else {
-		r.step("parse", "Detect self-contained Auth.md flow", neutral, "No METHOD /path endpoints documented in the file")
+		r.step("parse", "Detect self-contained Auth.md registration flow", neutral, "No METHOD /path endpoints documented in the file")
 	}
 
 	// OAuth metadata is the preferred, machine-readable half of Auth.md.
 	prmResp := s.get("/.well-known/oauth-protected-resource", acceptJSON)
 	prm, prmOK := jsonObject(prmResp)
-	prmValid := prmOK && str(prm, "resource") != "" && len(strs(prm, "authorization_servers")) > 0
+	servers := strs(prm, "authorization_servers")
+	prmValid := prmOK && str(prm, "resource") != "" && len(servers) > 0
 	if prmValid {
-		r.fetched("GET /.well-known/oauth-protected-resource", prmResp, positive, "Valid metadata with resource %s and %d authorization server(s)", str(prm, "resource"), len(strs(prm, "authorization_servers")))
+		r.fetched("GET /.well-known/oauth-protected-resource", prmResp, positive, "Valid metadata with resource %s and %d authorization server(s)", str(prm, "resource"), len(servers))
 	} else {
 		r.fetched("GET /.well-known/oauth-protected-resource", prmResp, neutral, "No valid Protected Resource Metadata")
 	}
-	asResp := s.get("/.well-known/oauth-authorization-server", acceptJSON)
+	// The Authorization Server metadata lives at the advertised server's
+	// RFC 8414 well-known URL, or at the site's own when none is advertised.
+	asURL, asLabel := s.origin+"/.well-known/oauth-authorization-server", "GET /.well-known/oauth-authorization-server"
+	if prmValid {
+		if u, ok := authServerMetadataURL(servers[0]); ok && u != asURL {
+			asURL, asLabel = u, "GET "+u
+		}
+	}
+	asResp := s.c.Get(s.ctx, asURL, acceptJSON)
 	as, asOK := jsonObject(asResp)
-	methods := []string{}
-	if asOK && str(as, "issuer") != "" {
-		r.fetched("GET /.well-known/oauth-authorization-server", asResp, positive, "Authorization Server metadata with issuer %s", str(as, "issuer"))
+	asOK = asOK && str(as, "issuer") != ""
+	var methods []string
+	agentAuthValid := false
+	if asOK {
+		r.fetched(asLabel, asResp, positive, "Authorization Server metadata with issuer %s", str(as, "issuer"))
 		if aa := obj(as, "agent_auth"); aa != nil {
-			methods = strs(aa, "identity_types_supported")
-			if ia := obj(aa, "identity_assertion"); ia != nil {
-				methods = append(methods, strs(ia, "assertion_types_supported")...)
+			var issues, warnings []string
+			methods, issues, warnings = validateAgentAuth(aa)
+			if prmValid && !containsIssuer(servers, str(as, "issuer")) {
+				issues = append(issues, "issuer "+str(as, "issuer")+" is not one of the Protected Resource Metadata's authorization_servers")
 			}
-			var issues []string
-			for _, k := range []string{"skill", "register_uri"} {
-				if str(aa, k) == "" {
-					issues = append(issues, "agent_auth."+k+" is missing")
-				}
-			}
-			if len(methods) == 0 {
-				issues = append(issues, "agent_auth declares no registration method")
-			}
-			if len(issues) == 0 {
+			agentAuthValid = len(issues) == 0
+			switch {
+			case agentAuthValid && len(warnings) > 0:
+				r.step("validate", "Validate agent_auth registration methods", positive, "agent_auth declares: %s (%s)", strings.Join(methods, ", "), strings.Join(warnings, "; "))
+			case agentAuthValid:
 				r.step("validate", "Validate agent_auth registration methods", positive, "agent_auth declares: %s", strings.Join(methods, ", "))
-			} else {
+			default:
 				r.step("validate", "Validate agent_auth registration methods", negative, "%s", strings.Join(issues, "; "))
 			}
 		} else {
-			r.step("validate", "Validate agent_auth registration methods", neutral, "Authorization Server metadata has no agent_auth block")
+			r.step("validate", "Validate agent_auth registration methods", negative, "Authorization Server metadata has no agent_auth block")
 		}
 	} else {
-		r.fetched("GET /.well-known/oauth-authorization-server", asResp, neutral, "No Authorization Server metadata")
+		r.fetched(asLabel, asResp, neutral, "No Authorization Server metadata")
 	}
 	r.detail("hasProtectedResourceMetadata", prmValid)
 	r.detail("hasAuthorizationServerMetadata", asOK)
 	r.detail("registrationMethods", methods)
 
-	if !prmValid && len(endpoints) == 0 {
-		r.fail("incomplete", "auth.md found, but it documents no endpoints and the site publishes no OAuth Protected Resource Metadata")
-		return
+	switch {
+	case agentAuthValid:
+		r.pass("detected", "Auth.md support detected")
+	case !asOK && len(endpoints) > 0:
+		// Without OAuth metadata, a self-contained auth.md is enough.
+		r.pass("selfContained", "Auth.md support detected (self-contained auth.md, no OAuth metadata)")
+	default:
+		r.fail("noAgentAuth", "auth.md exists but agent_auth metadata was not found")
 	}
-	r.pass("detected", "Auth.md support detected")
+}
+
+// idJAG is the ID-JAG assertion type (Identity Assertion JWT Authorization
+// Grant).
+const idJAG = "urn:ietf:params:oauth:token-type:id-jag"
+
+// validateAgentAuth checks an agent_auth block the way Cloudflare's scanner
+// documents it: skill and register_uri, and at least one complete
+// registration method. ID-JAG needs identity_assertion with the id-jag
+// assertion type and its credential types; verified email needs the
+// verified_email assertion type, credential types and claim_uri; anonymous
+// needs anonymous.credential_types_supported and claim_uri. It returns the
+// complete methods, the problems that stop it counting, and warnings that
+// do not.
+func validateAgentAuth(aa map[string]any) (complete, issues, warnings []string) {
+	for _, k := range []string{"skill", "register_uri"} {
+		if str(aa, k) == "" {
+			issues = append(issues, "agent_auth."+k+" is missing")
+		}
+	}
+	types := strs(aa, "identity_types_supported")
+	var methodIssues []string
+	for _, t := range types {
+		switch t {
+		case "identity_assertion":
+			ia := obj(aa, "identity_assertion")
+			assertions := strs(ia, "assertion_types_supported")
+			switch {
+			case len(assertions) == 0:
+				methodIssues = append(methodIssues, "identity_assertion requires identity_assertion.assertion_types_supported")
+				continue
+			case len(strs(ia, "credential_types_supported")) == 0:
+				methodIssues = append(methodIssues, "identity_assertion requires identity_assertion.credential_types_supported")
+				continue
+			}
+			for _, at := range assertions {
+				switch at {
+				case idJAG:
+					complete = append(complete, "identity_assertion (ID-JAG)")
+					if str(aa, "revocation_uri") == "" {
+						warnings = append(warnings, "no revocation_uri for ID-JAG")
+					}
+					if !anyContains(strs(aa, "events_supported"), "revoc") {
+						warnings = append(warnings, "no revocation event in events_supported")
+					}
+				case "verified_email":
+					if str(aa, "claim_uri") == "" {
+						methodIssues = append(methodIssues, "verified_email requires agent_auth.claim_uri")
+						continue
+					}
+					complete = append(complete, "identity_assertion (verified email)")
+				}
+			}
+		case "anonymous":
+			an := obj(aa, "anonymous")
+			switch {
+			case len(strs(an, "credential_types_supported")) == 0:
+				methodIssues = append(methodIssues, "anonymous requires anonymous.credential_types_supported")
+			case str(aa, "claim_uri") == "":
+				methodIssues = append(methodIssues, "anonymous requires agent_auth.claim_uri")
+			default:
+				complete = append(complete, "anonymous")
+			}
+		}
+	}
+	if len(complete) == 0 {
+		if len(methodIssues) > 0 {
+			issues = append(issues, methodIssues...)
+		} else {
+			issues = append(issues, "agent_auth declares no complete registration method (identity_assertion with ID-JAG or verified_email, or anonymous)")
+		}
+	}
+	return complete, issues, warnings
+}
+
+func anyContains(list []string, part string) bool {
+	for _, v := range list {
+		if strings.Contains(strings.ToLower(v), part) {
+			return true
+		}
+	}
+	return false
+}
+
+// authServerMetadataURL is the RFC 8414 metadata URL of an issuer: the
+// well-known path goes between the host and any path of the issuer.
+func authServerMetadataURL(issuer string) (string, bool) {
+	u, err := url.Parse(issuer)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", false
+	}
+	return u.Scheme + "://" + u.Host + "/.well-known/oauth-authorization-server" + strings.TrimSuffix(u.Path, "/"), true
+}
+
+func containsIssuer(servers []string, issuer string) bool {
+	for _, s := range servers {
+		if strings.TrimSuffix(s, "/") == strings.TrimSuffix(issuer, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 func checkMCPServerCard(s *scan, r *Result) {
