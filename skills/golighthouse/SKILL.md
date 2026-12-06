@@ -1,6 +1,6 @@
 ---
 name: golighthouse
-description: Audit a website with the `golighthouse` CLI - Lighthouse (performance, accessibility, best practices, SEO) across every page of a site, a technical SEO site audit reporting errors, warnings and notices (broken links, redirects, duplicate titles and content, canonicals, hreflang, sitemap, HTTPS), and the AI agent-readiness checks of Cloudflare's "Is Your Site Agent-Ready?" scanner (robots.txt, sitemap, Link headers, DNS-AID, Markdown negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog, OAuth, Auth.md, MCP Server Card, A2A, Agent Skills, WebMCP, ARD, Poppy, x402, MPP, UCP, ACP). Use when the user asks to run Lighthouse on a site or on all its pages, check or improve a Lighthouse or Core Web Vitals score, find the slowest or worst pages, check whether a site is agent-ready or AI-ready, raise its agent-readiness score or level, fix a failing agent-readiness check, verify such a fix, or gate CI on these scores. Also use for an SEO audit or site audit, finding broken links, redirect chains, duplicate titles or content, missing meta descriptions, canonical or hreflang problems. Triggers include "SEO audit", "site audit", "broken links", "run lighthouse", "lighthouse the whole site", "is my site agent ready", "isitagentready", "agent readiness score", "why is DNS-AID failing", "check markdown negotiation on every page", "golighthouse".
+description: Audit a website with the `golighthouse` CLI - Lighthouse (performance, accessibility, best practices, SEO) across every page of a site, a technical SEO site audit reporting errors, warnings and notices (broken links, redirects, duplicate titles and content, canonicals, hreflang, sitemap, HTTPS), and the AI agent-readiness checks of Cloudflare's "Is Your Site Agent-Ready?" scanner (robots.txt, sitemap, Link headers, DNS-AID, Markdown negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog, OAuth, Auth.md, MCP Server Card, A2A, Agent Skills, WebMCP, ARD, Poppy, x402, MPP, UCP, ACP), and the post-quantum readiness checks of isitquantumready.com (hybrid ML-KEM key exchange, TLS versions, P-256 CA keys in the certificate chain, DNSSEC, third-party hosts and subdomains). Use when the user asks to run Lighthouse on a site or on all its pages, check or improve a Lighthouse or Core Web Vitals score, find the slowest or worst pages, check whether a site is agent-ready or AI-ready, raise its agent-readiness score or level, fix a failing agent-readiness check, verify such a fix, or gate CI on these scores. Also use for an SEO audit or site audit, finding broken links, redirect chains, duplicate titles or content, missing meta descriptions, canonical or hreflang problems. Also use to check whether a site is quantum-ready or post-quantum safe, uses ML-KEM or X25519MLKEM768, or has a P-256 CA key Chrome will reject. Triggers include "quantum ready", "post-quantum", "isitquantumready", "SEO audit", "site audit", "broken links", "run lighthouse", "lighthouse the whole site", "is my site agent ready", "isitagentready", "agent readiness score", "why is DNS-AID failing", "check markdown negotiation on every page", "golighthouse".
 compatibility: Needs the golighthouse CLI on PATH (single static binary for macOS, Linux and Windows). Lighthouse runs download Node.js and Lighthouse into golighthouse's cache on first use; agent checks need no downloads. Any agent that can run shell commands can use it.
 ---
 
@@ -19,6 +19,8 @@ Exit codes: 0 success, 1 error, 2 bad usage, 3 the run worked but a `--min-*` th
 | Re-check one thing after a fix | `golighthouse agent URL --only ID[,ID]` | seconds |
 | Technical SEO audit: errors, warnings, notices | `golighthouse audit URL` | about a second per 10 pages, plus link checks |
 | Fix list for the SEO audit | `golighthouse audit URL --prompt` | as above |
+| Post-quantum TLS readiness: score, level, failing checks | `golighthouse quantum URL` | seconds |
+| Fix list for post-quantum readiness | `golighthouse quantum URL --prompt` | seconds |
 | Lighthouse on one page | `golighthouse lighthouse URL --page` | 10-30 s |
 | Lighthouse on the site | `golighthouse lighthouse URL` | 10-30 s per page |
 | Fix list for Lighthouse failures and suggestions | `golighthouse lighthouse URL --prompt` (add `--page` for one page) | as above |
@@ -66,6 +68,23 @@ golighthouse checks --audit                        # all issue ids, and the ones
 - CI: `--fail-on error` or `--fail-on warning`, and `--min-health N`, exit with code 3.
 - Wording such as "duplicate content" is a measurement (identical or near-identical text), not a verdict on quality. Judging whether content is well written or "optimized" is your job, not the tool's.
 
+## Quantum readiness
+
+```bash
+golighthouse quantum example.com --json -q | jq '.quantum | {score, level, headline, summary, connection}'
+golighthouse quantum example.com --json -q | jq -r '.quantum.checks[] | select(.status=="fail" or .status=="warn") | "\(.id)\t\(.points)/\(.maxPoints)\t\(.summary)"'
+golighthouse quantum example.com --prompt          # fixes for nginx, Apache, HAProxy, Caddy/Go and managed hosting
+golighthouse quantum example.com --subdomains      # also the subdomains in certificate transparency logs
+golighthouse scan example.com --quantum            # or audit --quantum, as part of a bigger run
+golighthouse checks --quantum
+```
+
+- `.quantum` has `score` (0-100), `level` (`ready`, `partial`, `not-ready`, `unreachable`), `connection` (what a browser gets), `keyExchange[]` (each hybrid group: `yes`, `no`, `unknown`), `certificate` (with `chain[]` and `p256CAs`), `checks[]` (`id`, `status` of `pass`, `fail`, `warn`, `info` or `future`, `summary`, `detail`, `points`, `maxPoints`, and `fixGuide` with `intro`, `options[]` per server, `outro`), `partners` (third-party hosts) and `subdomains`.
+- Scored checks: `tls13` 15, `pq-key-exchange` 35, `pq-negotiated` 20, `legacy-tls` 10, `certificate-chain` 20. `future` means nothing can be deployed yet (DNSSEC): do not present it as a failure.
+- Find out which server or CDN terminates TLS before choosing a fix option. On a CDN or managed host the fix is a setting or a support request, not a config file.
+- Third-party hosts and subdomains are only flagged when they answer: a host that did not answer is not a finding. Third-party hosts are run by someone else; the fix is to ask them or load the resource elsewhere.
+- A port in an https URL is probed instead of 443, so staging hosts work: `golighthouse quantum https://staging.internal:8443 --no-partners`.
+
 ## Lighthouse
 
 ```bash
@@ -89,6 +108,7 @@ golighthouse lighthouse example.com --json -q | jq '.lighthouse.summary.commonFa
 ```bash
 golighthouse scan example.com --per-section 3 -o ./audit --open     # report.html, report.md, summary.json, lighthouse/
 golighthouse scan example.com --min-score performance=80,seo=95 --min-agent-score 90 --min-level 4
+golighthouse quantum example.com --min-score 100      # on scan and audit: --quantum --min-quantum 100
 ```
 
 Report files go to `./golighthouse-report/<host>/` unless `-o` is given. Exit code 3 means a threshold failed; `.failures[]` in the JSON lists which.

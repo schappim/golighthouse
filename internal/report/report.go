@@ -11,6 +11,7 @@ import (
 	"golighthouse/internal/agentready"
 	"golighthouse/internal/crawl"
 	"golighthouse/internal/lighthouse"
+	"golighthouse/internal/quantum"
 	"golighthouse/internal/siteaudit"
 	"golighthouse/internal/toolchain"
 )
@@ -32,6 +33,7 @@ type Site struct {
 	Discovery   *crawl.Result      `json:"discovery,omitempty"`
 	Agent       *agentready.Report `json:"agent,omitempty"`
 	Audit       *siteaudit.Report  `json:"audit,omitempty"`
+	Quantum     *quantum.Report    `json:"quantum,omitempty"`
 	Lighthouse  *LighthouseSection `json:"lighthouse,omitempty"`
 	Toolchain   *toolchain.Tools   `json:"toolchain,omitempty"`
 	Passed      bool               `json:"passed"`

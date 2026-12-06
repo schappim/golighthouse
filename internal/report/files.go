@@ -13,6 +13,7 @@ import (
 
 	"golighthouse/internal/agentready"
 	"golighthouse/internal/lighthouse"
+	"golighthouse/internal/quantum"
 	"golighthouse/internal/siteaudit"
 )
 
@@ -51,6 +52,9 @@ func Fixes(site *Site) string {
 	}
 	if site.Audit != nil {
 		parts = append(parts, strings.TrimRight(site.Audit.FixPrompt(true), "\n"))
+	}
+	if site.Quantum != nil {
+		parts = append(parts, strings.TrimRight(site.Quantum.FixPrompt(), "\n"))
 	}
 	if site.Lighthouse != nil {
 		preset := ""
@@ -174,6 +178,9 @@ func Markdown(site *Site) string {
 			b.WriteString("\n")
 		}
 	}
+	if site.Quantum != nil {
+		quantumMarkdown(&b, site.Quantum)
+	}
 	if ls := site.Lighthouse; ls != nil {
 		s := ls.Summary
 		fmt.Fprintf(&b, "## Lighthouse\n\n%d pages audited (%s), %d could not be audited.\n\n", s.Audited, s.Preset, s.Failed)
@@ -259,6 +266,12 @@ type htmlData struct {
 	Headline                        string
 	AuditState, AgentState, LHState htmlState
 
+	// The quantum-readiness section.
+	QuantumState                                        htmlState
+	QuantumFailed, QuantumWarn, QuantumOK, QuantumOther []quantum.Check
+	// QuantumScoredFailed counts failed checks that lower the score.
+	QuantumScoredFailed int
+
 	ChecksFailed, ChecksOther, ChecksPassed  []htmlCheck
 	AuditErrors, AuditWarnings, AuditNotices []siteaudit.Issue
 	PagesAttention, PagesFine                []htmlPage
@@ -334,6 +347,22 @@ func (d *htmlData) states() {
 		st.Icon = stateIcon(st.Class)
 		d.AgentState = st
 	}
+	if q := d.Quantum; q != nil {
+		st := htmlState{Class: quantumLevelClass(q.Level), Label: q.Headline}
+		switch {
+		case !q.Reachable:
+			st.Headline, st.Label = "Could not be scanned", "Not scanned"
+		case q.Level == quantum.LevelReady:
+			st.Headline = "Ready for post-quantum key exchange"
+		case q.Level == quantum.LevelPartial:
+			st.Headline = "Nearly quantum-ready"
+		default:
+			st.Headline = "Not quantum-ready yet"
+		}
+		st.Sub = q.Summary
+		st.Icon = stateIcon(st.Class)
+		d.QuantumState = st
+	}
 	if ls := d.Lighthouse; ls != nil {
 		st := htmlState{Class: "good", Label: "All pages healthy"}
 		if n := len(d.PagesAttention); n > 0 {
@@ -381,6 +410,14 @@ func (d *htmlData) summarise() {
 			all = append(all, htmlPriority{Area: "Agent readiness", Title: c.Name, Detail: c.Message, Href: "#check-" + c.ID})
 		}
 	}
+	for _, c := range d.QuantumFailed {
+		if c.Scored() {
+			all = append(all, htmlPriority{Area: "Quantum readiness", Title: c.Title, Detail: c.Summary, Href: "#qcheck-" + c.ID})
+		}
+	}
+	if q := d.Quantum; q != nil && !q.Reachable {
+		all = append(all, htmlPriority{Area: "Quantum readiness", Title: "The TLS endpoint could not be scanned", Detail: q.Error, Href: "#quantum"})
+	}
 	if ls := d.Lighthouse; ls != nil {
 		for _, c := range ls.Summary.Common {
 			all = append(all, htmlPriority{Area: "Lighthouse", Title: c.Title, Detail: "fails on " + plural(c.Pages, "page", "pages"), Href: "#lh-failed"})
@@ -402,6 +439,14 @@ func (d *htmlData) summarise() {
 	}
 	if d.AgentFailed > 0 {
 		parts = append(parts, plural(d.AgentFailed, "failed agent check", "failed agent checks"))
+	}
+	for _, c := range d.QuantumFailed {
+		if c.Scored() {
+			d.QuantumScoredFailed++
+		}
+	}
+	if d.QuantumScoredFailed > 0 {
+		parts = append(parts, plural(d.QuantumScoredFailed, "failed quantum-readiness check", "failed quantum-readiness checks"))
 	}
 	if n := len(d.PagesAttention); n > 0 {
 		parts = append(parts, plural(n, "page", "pages")+" below 90 in Lighthouse")
@@ -456,6 +501,12 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"checksArg": func(checks []htmlCheck, class string) map[string]any {
 		return map[string]any{"Checks": checks, "Class": class}
 	},
+	"qchecksArg": func(checks []quantum.Check, class string) map[string]any {
+		return map[string]any{"Checks": checks, "Class": class}
+	},
+	"qLevelClass": quantumLevelClass,
+	"yesNo":       yesNo,
+	"quickGroup":  quickGroup,
 	"auditsArg": func(audits []lighthouse.CommonAudit, total int, class, pill string) map[string]any {
 		return map[string]any{"Audits": audits, "Total": total, "Class": class, "Pill": pill}
 	},
@@ -535,6 +586,22 @@ func HTML(site *Site) ([]byte, error) {
 				data.AuditNotices = append(data.AuditNotices, is)
 			}
 		}
+	}
+	if q := site.Quantum; q != nil {
+		for _, c := range q.Checks {
+			switch c.Status {
+			case quantum.Fail:
+				data.QuantumFailed = append(data.QuantumFailed, c)
+			case quantum.Warn:
+				data.QuantumWarn = append(data.QuantumWarn, c)
+			case quantum.Pass:
+				data.QuantumOK = append(data.QuantumOK, c)
+			default:
+				data.QuantumOther = append(data.QuantumOther, c)
+			}
+		}
+		// Failures that count toward the score come first.
+		sort.SliceStable(data.QuantumFailed, func(i, j int) bool { return data.QuantumFailed[i].Scored() && !data.QuantumFailed[j].Scored() })
 	}
 	if ls := site.Lighthouse; ls != nil {
 		for _, c := range ls.Summary.Categories {

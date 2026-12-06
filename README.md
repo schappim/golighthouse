@@ -8,10 +8,11 @@ command line, built for both people and scripts or agents:
 - **Lighthouse on every page**: finds the pages from the sitemap (or by following links) and runs the Lighthouse CLI on each one, then reports per-page scores, site-wide averages and the audits that fail most often
 - **Technical SEO site audit**: around 95 checks, reported as errors, warnings and notices, all worked out from the site itself: titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, llms.txt
 - **AI agent-readiness checks**: every check of Cloudflare's [Is Your Site Agent-Ready?](https://isitagentready.com) scanner, run from your own machine, with the same score, level and per-check evidence
+- **Quantum-readiness checks** (`golighthouse quantum`, or `--quantum` on `scan` and `audit`): the checks of [isitquantumready.com](https://isitquantumready.com): hybrid ML-KEM key exchange and whether browsers get it, TLS versions, P-256 CA keys in the certificate chain, DNSSEC, and the third-party hosts and subdomains your visitors also connect to, with fixes for nginx, Apache, HAProxy, Caddy and managed hosting
 - **Per-page agent checks**: Markdown negotiation, Markdown alternates, Link headers and WebMCP tools on every page, not only the homepage
 - **Fix instructions**: each failing check says what to change, and `--prompt` prints the lot as Markdown for a coding agent
 - **Reports**: one HTML page, Markdown, JSON, and Lighthouse's own report for every page
-- **CI thresholds**: `--min-score performance=80`, `--min-agent-score 90`, `--min-level 4` with a distinct exit code
+- **CI thresholds**: `--min-score performance=80`, `--min-agent-score 90`, `--min-level 4`, `--min-quantum 100` with a distinct exit code
 - **Nothing else to install**: Node.js, Lighthouse and Chrome are found on the machine or downloaded into golighthouse's own cache on first use
 - `--json` on every command, and an MCP server (`golighthouse mcp`) for AI apps
 
@@ -102,6 +103,13 @@ golighthouse agent example.com --prompt                  # fix list for a coding
 golighthouse agent example.com --only dnsAid,webMcp      # re-check after a fix
 golighthouse agent example.com --all-pages               # Markdown negotiation etc. on every page
 
+# Post-quantum TLS readiness (a few seconds, no downloads)
+golighthouse quantum example.com
+golighthouse quantum example.com -v                      # the detail and certificate chain
+golighthouse quantum example.com --prompt                # fixes for nginx, Apache, HAProxy, Caddy, CDNs
+golighthouse quantum example.com --subdomains            # every subdomain in certificate transparency logs
+golighthouse scan example.com --quantum                  # as part of a full scan (also: audit --quantum)
+
 # Lighthouse only
 golighthouse lighthouse example.com
 golighthouse lighthouse example.com/pricing --page       # one page
@@ -116,6 +124,7 @@ golighthouse lighthouse example.com --urls-file pages.txt
 # Reference
 golighthouse checks                                      # every agent check and its id
 golighthouse checks --audit                              # every site audit issue, and the ones not checked
+golighthouse checks --quantum                            # every quantum-readiness check and its points
 golighthouse doctor                                      # Node.js, Lighthouse and Chrome in use
 ```
 
@@ -177,6 +186,7 @@ straight to the Lighthouse CLI.
 ```sh
 golighthouse scan example.com --min-score performance=80,seo=95 --min-agent-score 90 --min-level 4
 golighthouse audit example.com --fail-on error --min-health 90
+golighthouse quantum example.com --min-score 100          # on scan and audit: --quantum --min-quantum 100
 ```
 
 | Exit code | Meaning |
@@ -303,6 +313,44 @@ How this relates to Cloudflare's scanner:
   `--doh-resolver`). The x402 check also asks Coinbase's public Bazaar
   listing whether the site is listed.
 
+## The quantum-readiness checks
+
+`golighthouse quantum` (or `--quantum` on `scan` and `audit`) checks how
+ready a site's HTTPS is for post-quantum cryptography, with the checks,
+scoring and wording of the [isitquantumready.com](https://isitquantumready.com)
+scanner. Every probe is a bare TLS handshake to the site, made from your
+machine: no HTTP request is sent on it.
+
+| Check | Points | Passes when |
+|---|---|---|
+| `tls13` | 15 | TLS 1.3 is on (post-quantum key exchange only exists in TLS 1.3) |
+| `pq-key-exchange` | 35 | the server accepts X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024, each tried in a handshake offering nothing else |
+| `pq-negotiated` | 20 | a browser-style handshake (hybrid first, then classical curves) ends up with a hybrid group |
+| `legacy-tls` | 10 | TLS 1.0 and 1.1 are refused |
+| `certificate-chain` | 20 | no CA certificate on the chain has an ECDSA P-256 key, which Chrome will reject from 15 March 2027 (half points when another trusted path avoids it) |
+| `tls12-fallback`, `symmetric-cipher`, `certificate`, `dnssec` | - | reported, not scored: the TLS 1.2 fallback and its curve, the cipher, a P-256 server key, and DNSSEC (which has no post-quantum algorithm yet) |
+
+The level is `ready` when browsers get hybrid key exchange and the chain
+is clean, `partial` when hybrid key exchange works but browsers do not get
+it or the chain has a P-256 CA key, `not-ready` otherwise, and
+`unreachable` when no TLS handshake completed. A handshake that offers a
+post-quantum key share failing while classical ones work is reported as
+such: a middlebox is usually mishandling the larger ClientHello.
+
+It also fetches the page once and makes one handshake to each third-party
+host it loads scripts, frames, styles, fonts or images from (up to 40;
+`--no-partners` leaves them out, and on `scan` and `audit` so does
+`--no-external`). `--subdomains` asks certificate transparency logs
+(certspotter.com, else crt.sh) for the hostnames under the domain and
+checks up to 60 of them.
+
+Unlike the hosted scanner it runs from your machine, so it can check
+staging hosts, private addresses and other ports
+(`golighthouse quantum https://staging.internal:8443`). DNSSEC is looked up
+over DNS-over-HTTPS at Cloudflare. The deadlines and recommendations in
+the texts come from the NSA advisory of 2 December 2026 and the Chrome and
+Let's Encrypt announcements of 3 December 2026.
+
 ## MCP server
 
 `golighthouse mcp` serves golighthouse as a [Model Context Protocol](https://modelcontextprotocol.io)
@@ -320,7 +368,8 @@ Claude Desktop:
 Use the full path to the binary (`command -v golighthouse`). Tools:
 `agent_scan`, `agent_fix_prompt`, `lighthouse_page`, `lighthouse_site`,
 `lighthouse_fix_prompt`, `site_audit`, `site_audit_fix_prompt`,
-`site_scan`, `list_pages`, `list_checks` and `doctor`. Each runs the
+`site_scan`, `quantum_scan`, `quantum_fix_prompt`, `list_pages`,
+`list_checks` and `doctor`. Each runs the
 matching CLI command and returns its JSON.
 
 ## AI agents

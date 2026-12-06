@@ -102,6 +102,18 @@ var auditParams = []mcpParam{
 	{Name: "no_external", Type: "boolean", Desc: "Do not request links, images and files on other sites", Flag: "--no-external"},
 }
 
+var quantumParams = []mcpParam{
+	{Name: "no_partners", Type: "boolean", Desc: "Do not check the third-party hosts the page loads from", Flag: "--no-partners"},
+	{Name: "subdomains", Type: "boolean", Desc: "Also check the subdomains listed in certificate transparency logs", Flag: "--subdomains"},
+	{Name: "max_partners", Type: "integer", Desc: "Check at most this many third-party hosts (default 40)", Flag: "--max-partners"},
+}
+
+// quantumOption adds the quantum-readiness checks to scan and audit.
+var quantumOption = []mcpParam{
+	{Name: "quantum", Type: "boolean", Desc: "Also run the post-quantum readiness checks (TLS key exchange, certificate chain, third-party hosts)", Flag: "--quantum"},
+	{Name: "quantum_subdomains", Type: "boolean", Desc: "With quantum, also check the subdomains listed in certificate transparency logs", Flag: "--quantum-subdomains"},
+}
+
 func joinParams(sets ...[]mcpParam) []mcpParam {
 	var out []mcpParam
 	for _, s := range sets {
@@ -128,17 +140,24 @@ var mcpTools = []mcpTool{
 		Params: joinParams([]mcpParam{urlParam, {Name: "page", Type: "boolean", Desc: "Audit only this URL instead of the whole site", Flag: "--page"}}, pageParams, lighthouseParams)},
 	{Name: "site_audit", Cmd: []string{"audit"},
 		Desc:   "Technical SEO audit of every page of a site (no downloads needed): errors, warnings and notices for titles, descriptions, headings, canonicals, hreflang, duplicate content, broken links and images, redirects, robots.txt, sitemap, HTTPS and certificate, JavaScript and CSS files, and AI-search signals. Returns site health and every issue with where it occurs. Sample big sites with max_pages or per_section.",
-		Params: joinParams([]mcpParam{urlParam}, auditParams, pageParams)},
+		Params: joinParams([]mcpParam{urlParam}, auditParams, pageParams, quantumOption)},
 	{Name: "site_audit_fix_prompt", Cmd: []string{"audit", "--prompt"}, Text: true,
 		Desc:   "Markdown instructions for fixing the issues a site audit finds: what each issue is, why it matters, the pages and links affected, and how to verify the fix.",
 		Params: joinParams([]mcpParam{urlParam}, auditParams, pageParams)},
 	{Name: "site_scan", Cmd: []string{"scan"},
 		Desc:   "Everything for a site: agent-readiness checks, the technical SEO site audit and Lighthouse on every page, with HTML, Markdown and JSON report files.",
-		Params: joinParams([]mcpParam{urlParam}, pageParams, lighthouseParams, agentParams)},
+		Params: joinParams([]mcpParam{urlParam}, pageParams, lighthouseParams, agentParams, quantumOption)},
+	{Name: "quantum_scan", Cmd: []string{"quantum"},
+		Desc:   "Check how ready a site's HTTPS is for post-quantum cryptography (fast, no downloads): TLS 1.3, hybrid ML-KEM key exchange (X25519MLKEM768 and others) and whether browsers get it, TLS 1.0/1.1 off, P-256 CA keys in the certificate chain (Chrome rejects them from 15 March 2027), the server key, DNSSEC, and the third-party hosts the page loads from. Returns score (0-100), level and every check with server-specific fixes.",
+		Params: joinParams([]mcpParam{urlParam}, quantumParams)},
+	{Name: "quantum_fix_prompt", Cmd: []string{"quantum", "--prompt"}, Text: true,
+		Desc:   "Markdown instructions for fixing a site's post-quantum readiness: each failing check with fixes for nginx, Apache, HAProxy, Caddy/Go and managed hosting, and the third-party hosts to raise.",
+		Params: joinParams([]mcpParam{urlParam}, quantumParams)},
 	{Name: "list_pages", Cmd: []string{"pages"},
 		Desc:   "List the pages of a site that would be audited, from its sitemap or by following links.",
 		Params: joinParams([]mcpParam{urlParam}, pageParams)},
-	{Name: "list_checks", Cmd: []string{"checks"}, Desc: "List every agent-readiness check with its id, category, and whether it is scored."},
+	{Name: "list_checks", Cmd: []string{"checks"}, Desc: "List every agent-readiness check with its id, category, and whether it is scored. With quantum=true, list the post-quantum readiness checks instead.",
+		Params: []mcpParam{{Name: "quantum", Type: "boolean", Desc: "List the post-quantum readiness checks instead", Flag: "--quantum"}}},
 	{Name: "doctor", Cmd: []string{"doctor"}, Desc: "Show which Node.js, Lighthouse and Chrome golighthouse will use, and what it would download."},
 }
 
@@ -267,7 +286,7 @@ func (s *mcpServer) handle(ctx context.Context, req mcpRequest) (any, map[string
 			"protocolVersion": p.ProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "golighthouse", "version": s.version},
-			"instructions":    "Audit websites: agent_scan for AI agent readiness (fast), lighthouse_page for one page, lighthouse_site and site_scan for whole sites (slow: sample with max_pages or per_section).",
+			"instructions":    "Audit websites: agent_scan for AI agent readiness (fast), quantum_scan for post-quantum TLS readiness (fast), lighthouse_page for one page, lighthouse_site and site_scan for whole sites (slow: sample with max_pages or per_section).",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

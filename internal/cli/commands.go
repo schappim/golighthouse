@@ -53,6 +53,7 @@ func (a *app) scanCmd() *cobra.Command {
 	var af agentFlags
 	var lf lhFlags
 	var sf auditFlags
+	var qf quantumFlags
 	var outDir string
 	var open, skipAudit bool
 	cmd := &cobra.Command{
@@ -61,13 +62,15 @@ func (a *app) scanCmd() *cobra.Command {
 		Long: `scan finds the pages of a site (sitemap first, then by following links),
 runs the agent-readiness checks on the URL you give, runs the per-page agent
 checks and Lighthouse on every page, and writes an HTML, Markdown and JSON
-report.
+report. With --quantum it also runs the post-quantum readiness checks of
+golighthouse quantum on the site's TLS endpoint and its third-party hosts.
 
 A whole site can take a while: Lighthouse needs 10-30 seconds per page. Use
 --max-pages or --per-section to sample, and --resume to continue a run that
 was interrupted.`,
 		Example: `  golighthouse scan example.com
   golighthouse scan example.com --per-section 3 --preset desktop --open
+  golighthouse scan example.com --quantum --min-quantum 80
   golighthouse scan example.com --min-score performance=80 --min-level 4   # for CI`,
 		Args: exactArgs(1, "a URL"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -85,6 +88,10 @@ was interrupted.`,
 			if err := sf.validate(); err != nil {
 				return err
 			}
+			if err := qf.validate(); err != nil {
+				return err
+			}
+			qf.noPartners = sf.noExternal
 			ctx := cmd.Context()
 			if outDir == "" {
 				outDir = defaultOutDir(target)
@@ -110,6 +117,10 @@ was interrupted.`,
 				site.Audit = a.runAudit(ctx, target, site.Discovery, &sf)
 				site.Failures = append(site.Failures, auditFailures(site.Audit, &sf)...)
 			}
+			if qf.enabled {
+				site.Quantum = a.runQuantum(ctx, target, &qf)
+				site.Failures = append(site.Failures, quantumFailures(site.Quantum, &qf)...)
+			}
 
 			site.Lighthouse = a.runLighthouse(ctx, site.Discovery.Pages, outDir, &lf, thresholds, tools)
 			site.Failures = append(site.Failures, lighthouseFailures(site.Lighthouse)...)
@@ -128,6 +139,10 @@ was interrupted.`,
 					report.AuditText(a.out, site.Audit, p, 3)
 					a.printf("\n")
 				}
+				if site.Quantum != nil {
+					report.QuantumText(a.out, site.Quantum, p, false)
+					a.printf("\n")
+				}
 				report.LighthouseText(a.out, site.Lighthouse, p, 25)
 			})
 		},
@@ -136,6 +151,7 @@ was interrupted.`,
 	af.add(cmd)
 	lf.add(cmd)
 	sf.add(cmd)
+	qf.addOption(cmd)
 	cmd.Flags().BoolVar(&skipAudit, "skip-audit", false, "leave out the technical SEO site audit")
 	cmd.Flags().StringVarP(&outDir, "output", "o", "", "directory for the report (default: ./golighthouse-report/<host>)")
 	cmd.Flags().BoolVar(&open, "open", false, "open the HTML report in a browser when done")
@@ -333,15 +349,21 @@ with --urls-file.`,
 }
 
 func (a *app) checksCmd() *cobra.Command {
-	var auditList bool
+	var auditList, quantumList bool
 	cmd := &cobra.Command{
 		Use:   "checks",
-		Short: "List every agent-readiness check, or with --audit every site audit issue",
+		Short: "List every agent-readiness check, or with --audit every site audit issue, or with --quantum every quantum-readiness check",
 		Long:  "checks lists the agent-readiness checks with their ids (for --only and --skip), whether they count toward the score, and the standard each one follows.",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if auditList && quantumList {
+				return usageErrorf("give --audit or --quantum, not both")
+			}
 			if auditList {
 				return a.auditCatalog()
+			}
+			if quantumList {
+				return a.quantumCatalog()
 			}
 			all := agentready.Checks()
 			if a.jsonOut {
@@ -373,6 +395,7 @@ func (a *app) checksCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&auditList, "audit", false, "list the issues of the site audit (golighthouse audit) instead, including the ones it cannot check")
+	cmd.Flags().BoolVar(&quantumList, "quantum", false, "list the post-quantum readiness checks (golighthouse quantum) instead")
 	return cmd
 }
 

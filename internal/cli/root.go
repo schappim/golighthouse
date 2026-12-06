@@ -87,7 +87,7 @@ func (a *app) reportError(err error) {
 func (a *app) rootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "golighthouse",
-		Short: "Run Lighthouse and AI agent-readiness checks across every page of a website",
+		Short: "Run Lighthouse, a site audit, and AI agent- and quantum-readiness checks across a website",
 		Long: `golighthouse audits a whole website from the command line:
 
   - Lighthouse (performance, accessibility, best practices, SEO) on every
@@ -100,6 +100,10 @@ func (a *app) rootCmd() *cobra.Command {
     negotiation, AI bot rules, Content Signals, Web Bot Auth, API catalog,
     OAuth, Auth.md, MCP, A2A, Agent Skills, WebMCP, ARD, Poppy, x402, MPP,
     UCP and ACP
+  - with --quantum (or golighthouse quantum), the post-quantum readiness
+    checks of isitquantumready.com: hybrid ML-KEM key exchange, TLS
+    versions, P-256 CA keys in the certificate chain, DNSSEC, and the
+    third-party hosts and subdomains visitors also connect to
 
 It is one binary. The first run that needs Lighthouse downloads Node.js,
 Lighthouse and (if the machine has none) Chrome into its own cache; nothing
@@ -113,6 +117,7 @@ Every command accepts --json for machine-readable output. Exit codes:
 		Example: `  golighthouse scan example.com                    # everything, every page
   golighthouse agent example.com                   # agent readiness only (fast)
   golighthouse agent example.com --prompt          # fix instructions for a coding agent
+  golighthouse quantum example.com                 # post-quantum TLS readiness (fast)
   golighthouse lighthouse example.com --max-pages 20 --min-score performance=80
   golighthouse pages example.com                   # which pages would be audited`,
 	}
@@ -130,6 +135,7 @@ Every command accepts --json for machine-readable output. Exit codes:
 		a.agentCmd(),
 		a.lighthouseCmd(),
 		a.auditCmd(),
+		a.quantumCmd(),
 		a.pagesCmd(),
 		a.checksCmd(),
 		a.setupCmd(),

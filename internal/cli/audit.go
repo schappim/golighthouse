@@ -89,6 +89,7 @@ func auditFailures(rep *siteaudit.Report, f *auditFlags) []string {
 func (a *app) auditCmd() *cobra.Command {
 	var df discoverFlags
 	var af auditFlags
+	var qf quantumFlags
 	var outDir string
 	var open, onePage, verbose bool
 	cmd := &cobra.Command{
@@ -112,6 +113,7 @@ files the pages point at, once each; --no-external leaves other sites alone.`,
   golighthouse audit example.com --prompt                 # fix list for a coding agent
   golighthouse audit example.com --per-section 5 --no-external
   golighthouse audit example.com/pricing --page -v        # one page, every finding
+  golighthouse audit example.com --quantum                # plus post-quantum TLS readiness
   golighthouse audit example.com --fail-on error --min-health 90   # for CI
   golighthouse audit example.com --json | jq '.audit.issues[] | {id, severity, count}'`,
 		Args: exactArgs(1, "a URL"),
@@ -123,6 +125,10 @@ files the pages point at, once each; --no-external leaves other sites alone.`,
 			if err := af.validate(); err != nil {
 				return err
 			}
+			if err := qf.validate(); err != nil {
+				return err
+			}
+			qf.noPartners = af.noExternal
 			ctx := cmd.Context()
 			site := a.newSite(target.String())
 			if onePage {
@@ -132,6 +138,10 @@ files the pages point at, once each; --no-external leaves other sites alone.`,
 			}
 			site.Audit = a.runAudit(ctx, target, site.Discovery, &af)
 			site.Failures = append(site.Failures, auditFailures(site.Audit, &af)...)
+			if qf.enabled && ctx.Err() == nil {
+				site.Quantum = a.runQuantum(ctx, target, &qf)
+				site.Failures = append(site.Failures, quantumFailures(site.Quantum, &qf)...)
+			}
 			if ctx.Err() != nil {
 				site.Failures = append(site.Failures, "the run was interrupted; results are partial")
 			}
@@ -145,11 +155,16 @@ files the pages point at, once each; --no-external leaves other sites alone.`,
 					return
 				}
 				report.AuditText(a.out, site.Audit, a.painter(), limit)
+				if site.Quantum != nil {
+					a.printf("\n")
+					report.QuantumText(a.out, site.Quantum, a.painter(), verbose)
+				}
 			})
 		},
 	}
 	df.add(cmd)
 	af.add(cmd)
+	qf.addOption(cmd)
 	fl := cmd.Flags()
 	fl.BoolVar(&onePage, "page", false, "audit only the given URL instead of the whole site")
 	fl.BoolVarP(&verbose, "verbose", "v", false, "list up to 50 findings per issue instead of 5")

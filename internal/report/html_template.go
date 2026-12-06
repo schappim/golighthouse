@@ -90,7 +90,7 @@ h2{font-size:26px;line-height:32px;font-weight:650;letter-spacing:-.015em}
 .pill{flex:none;font-size:13px;line-height:24px;font-weight:500;padding:0 10px;border-radius:999px;background:var(--soft);color:var(--mut);white-space:nowrap}
 .bad .pill{background:var(--badbg);color:var(--bad)}.mid .pill{background:var(--midbg);color:var(--mid)}.good .pill{background:var(--goodbg);color:var(--good)}
 .what{color:var(--mut);margin-top:2px;max-width:70ch}
-.fixit{margin-top:8px;max-width:70ch}.fixit b{font-weight:600}
+.fixit{margin-top:8px;max-width:70ch;white-space:pre-line}.fixit b{font-weight:600}
 .reach{display:flex;align-items:center;gap:12px;margin-top:10px;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}
 .reach .line{flex:0 0 160px;margin:0}
 details.tech{margin-top:12px}
@@ -142,6 +142,7 @@ footer{color:var(--mut);font-size:13px;margin-top:28px;text-align:center}
 <a href="#overview">Overview</a>
 {{if .Audit}}<a href="#audit"><i class="dot {{.AuditState.Class}}"></i>Site audit{{if .Audit.Errors}} <b>{{.Audit.Errors}}</b>{{end}}</a>{{end}}
 {{if .Agent}}<a href="#agent"><i class="dot {{.AgentState.Class}}"></i>Agent readiness{{if .AgentFailed}} <b>{{.AgentFailed}}</b>{{end}}</a>{{end}}
+{{if .Quantum}}<a href="#quantum"><i class="dot {{.QuantumState.Class}}"></i>Quantum{{if .QuantumScoredFailed}} <b>{{.QuantumScoredFailed}}</b>{{end}}</a>{{end}}
 {{if .Lighthouse}}<a href="#lighthouse"><i class="dot {{.LHState.Class}}"></i>Lighthouse{{if .PagesAttention}} <b>{{len .PagesAttention}}</b>{{end}}</a>{{end}}
 <a href="fixes.md"><svg class="ic"><use href="#i-file"/></svg>Fix list</a></div></nav>
 <main>
@@ -153,6 +154,7 @@ footer{color:var(--mut);font-size:13px;margin-top:28px;text-align:center}
 <div class="scores">
 {{with .Audit}}<a href="#audit">{{ring .Health 96}}<span>Site health<small>{{rating .Health}}</small></span></a>{{end}}
 {{with .Agent}}<a href="#agent">{{ring .Score 96}}<span>Agent readiness<small>{{rating .Score}}</small></span></a>{{end}}
+{{with .Quantum}}{{if .Reachable}}<a href="#quantum">{{ring .Score 96}}<span>Quantum readiness<small>{{.Headline}}</small></span></a>{{end}}{{end}}
 {{with .Lighthouse}}{{range .Summary.Categories}}<a href="#lighthouse">{{ring .Average 96}}<span>{{label .Category}}<small>{{rating .Average}}</small></span></a>{{end}}{{end}}
 </div>
 </section>
@@ -195,6 +197,31 @@ footer{color:var(--mut);font-size:13px;margin-top:28px;text-align:center}
 </table></div></details>{{end}}
 </section>{{end}}
 
+{{with .Quantum}}<section id="quantum">
+<div class="head"><h2>Quantum readiness</h2><span class="state {{$.QuantumState.Class}}"><svg class="ic"><use href="#i-{{$.QuantumState.Icon}}"/></svg>{{$.QuantumState.Label}}</span></div>
+{{if .Reachable}}<div class="lead">{{ring .Score 132}}<div><h3>{{$.QuantumState.Headline}}</h3><p>{{$.QuantumState.Sub}}</p>
+<div class="tally"><span class="good"><svg class="ic"><use href="#i-ok"/></svg>{{len $.QuantumOK}} passed</span><span class="{{if $.QuantumFailed}}bad{{else}}mut{{end}}"><svg class="ic"><use href="#i-error"/></svg>{{len $.QuantumFailed}} failed</span>{{if $.QuantumWarn}}<span class="mid"><svg class="ic"><use href="#i-warn"/></svg>{{plural (len $.QuantumWarn) "warning" "warnings"}}</span>{{end}}</div></div></div>
+<hr class="rule">
+{{with .Connection}}<div class="figs"><div><b>{{.Version}}</b><span>Protocol a browser gets</span></div><div><b class="{{if eq (qLevelClass $.Quantum.Level) "good"}}good{{end}}">{{.Group}}</b><span>Key exchange a browser gets</span></div><div><b style="font-size:20px;line-height:40px;overflow-wrap:anywhere">{{.Cipher}}</b><span>Cipher</span></div></div>{{end}}
+{{if .KeyExchange}}<p class="sub">Hybrid post-quantum groups, each tried on its own</p><ul class="list" style="columns:1;margin-top:8px">{{range .KeyExchange}}<li>{{if eq .Supported "yes"}}<svg class="ic"><use href="#i-ok"/></svg><span>{{.Name}}: accepted</span>{{else if eq .Supported "no"}}<svg class="ic" style="color:var(--bad)"><use href="#i-error"/></svg><span>{{.Name}}: refused</span>{{else}}<svg class="ic" style="color:var(--mid)"><use href="#i-warn"/></svg><span>{{.Name}}: no answer in time</span>{{end}}</li>{{end}}</ul>{{end}}
+{{if $.QuantumFailed}}<hr class="rule"><div class="findings">{{template "qchecks" (qchecksArg $.QuantumFailed "bad")}}</div>{{end}}
+{{if $.QuantumWarn}}<p class="sub">Warnings: worth fixing</p><div class="findings">{{template "qchecks" (qchecksArg $.QuantumWarn "mid")}}</div>{{end}}
+{{if $.QuantumOK}}<details class="more"><summary>{{len $.QuantumOK}} passed checks<svg class="ic chev"><use href="#i-chev"/></svg></summary><div class="findings">{{template "qchecks" (qchecksArg $.QuantumOK "good")}}</div></details>{{end}}
+{{if $.QuantumOther}}<details class="more"><summary>{{len $.QuantumOther}} for information<svg class="ic chev"><use href="#i-chev"/></svg></summary><div class="findings">{{template "qchecks" (qchecksArg $.QuantumOther "info")}}</div></details>{{end}}
+{{with .Certificate}}<details class="more"><summary>Certificate chain{{if .P256CAs}}: P-256 CA key in it{{end}}<svg class="ic chev"><use href="#i-chev"/></svg></summary>
+<div class="tablewrap"><table><tr><th>Certificate</th><th>Role</th><th>Key</th></tr>{{range .Chain}}<tr><td class="page">{{.Subject}}</td><td>{{.Role}}</td><td{{if and .P256 (ne .Role "server")}} class="bad"{{end}}>{{.PublicKey}}</td></tr>{{end}}</table></div>
+<p class="foot">Issued by {{.Issuer}} · valid {{.NotBefore}} to {{.NotAfter}} · {{if .Trusted}}validates against the system's root store{{else}}did not validate against the system's root store{{end}}</p></details>{{end}}
+{{else}}<p class="lead"><span class="bad">{{.Summary}}</span></p>{{end}}
+{{with .Partners}}<details class="more" {{if .Findings}}open{{end}}><summary>Third-party hosts: {{if .Error}}not checked{{else}}{{plural .Total "found" "found"}}{{if .Findings}}, {{.Findings}} without post-quantum protection{{end}}{{end}}<svg class="ic chev"><use href="#i-chev"/></svg></summary>
+{{if .Error}}<p class="foot">{{.Error}}</p>{{else if not .Hosts}}<p class="foot">The page loads nothing from other organisations' hosts.</p>{{else}}<p class="foot">Visitors' browsers also connect to these hosts. They are run by someone else: ask them, or load the resource from a host that does post-quantum key exchange.</p>
+<div class="tablewrap"><table><tr><th>Host</th><th>Loads</th><th>Key exchange</th><th>Post-quantum</th><th>P-256 CA</th></tr>{{range .Hosts}}<tr><td class="page mono">{{.Host}}</td><td class="mut">{{join .Kinds ", "}}</td><td>{{quickGroup .QuickResult}}</td><td{{if and .Reachable (not .PostQuantum)}} class="bad"{{end}}>{{yesNo .Reachable .PostQuantum}}</td><td{{if .P256Chain}} class="bad"{{end}}>{{yesNo .Reachable .P256Chain}}</td></tr>{{end}}</table></div>
+{{if gt .Total (len .Hosts)}}<p class="foot">The first {{len .Hosts}} of {{.Total}} were checked.</p>{{end}}{{end}}</details>{{end}}
+{{with .Subdomains}}<details class="more"><summary>Subdomains of {{.Domain}}: {{if .Error}}not checked{{else}}{{.PostQuantum}} of {{.Reachable}} answering do post-quantum key exchange{{end}}<svg class="ic chev"><use href="#i-chev"/></svg></summary>
+{{if .Error}}<p class="foot">{{.Error}}</p>{{else}}<div class="tablewrap"><table><tr><th>Host</th><th>Key exchange</th><th>Post-quantum</th><th>P-256 CA</th></tr>{{range .Hosts}}<tr><td class="page mono">{{.Host}}</td><td>{{quickGroup .}}</td><td{{if and .Reachable (not .PostQuantum)}} class="bad"{{end}}>{{yesNo .Reachable .PostQuantum}}</td><td{{if .P256Chain}} class="bad"{{end}}>{{yesNo .Reachable .P256Chain}}</td></tr>{{end}}</table></div>
+<p class="foot">{{.Total}} names in certificate transparency logs{{if gt .Total (len .Hosts)}}, the first {{len .Hosts}} checked{{end}}{{if .Incomplete}} · the survey ran out of time{{end}}.</p>{{end}}</details>{{end}}
+<p class="foot">{{.Address}}{{if .IP}} ({{.IP}}){{end}} · each probe is a bare TLS handshake · rules of {{.RulesVersion}}. Score: TLS 1.3 15, hybrid key exchange 35, browsers get it 20, TLS 1.0/1.1 off 10, certificate chain 20.</p>
+</section>{{end}}
+
 {{with .Lighthouse}}<section id="lighthouse">
 <div class="head"><h2>Lighthouse</h2><span class="state {{$.LHState.Class}}"><svg class="ic"><use href="#i-{{$.LHState.Icon}}"/></svg>{{$.LHState.Label}}</span></div>
 <div class="rings">{{range .Summary.Categories}}<div>{{ring .Average 112}}<span>{{label .Category}}{{if ne .Min .Max}}<small>{{.Min}} to {{.Max}} across pages</small>{{end}}</span></div>{{end}}</div>
@@ -234,6 +261,11 @@ window.addEventListener('hashchange',openTarget);openTarget()})();
 <dt>Evidence ({{plural (len .Evidence) "step" "steps"}}, {{.DurationMs}} ms)</dt><dd><ul>{{range .Evidence}}<li class="{{.Finding.Outcome}}"><b>{{.Label}}</b>{{if .Response}} ({{if .Response.Error}}{{.Response.Error}}{{else}}HTTP {{.Response.Status}}{{end}}){{end}}: {{.Finding.Summary}}</li>{{end}}</ul></dd>
 {{if .Spec}}<dt>Reference</dt><dd><a href="{{.Spec}}">{{.Spec}}</a></dd>{{end}}
 <dt>Category</dt><dd>{{.CategoryTitle}}</dd><dt>Check id</dt><dd class="mono">{{.ID}}</dd></dl></div></details>
+</div></article>{{end}}{{end}}
+{{define "qchecks"}}{{$a := .}}{{range .Checks}}<article class="finding {{$a.Class}}" id="qcheck-{{.ID}}"><svg class="ic"><use href="#i-{{if eq $a.Class "bad"}}error{{else if eq $a.Class "mid"}}warn{{else if eq $a.Class "good"}}ok{{else}}info{{end}}"/></svg><div>
+<div class="ftop"><h4>{{.Title}}</h4><span class="pill">{{if eq (print .Status) "pass"}}Passed{{else if eq (print .Status) "fail"}}Failed{{else if eq (print .Status) "warn"}}Warning{{else if eq (print .Status) "future"}}Not yet possible{{else}}Info{{end}}{{if .Scored}} · {{.Points}}/{{.MaxPoints}}{{end}}</span></div>
+<p class="what">{{.Summary}}{{if .Detail}} {{.Detail}}{{end}}</p>
+{{with .FixGuide}}<p class="fixit"><b>How to fix:</b> {{.Intro}}</p>{{if .Options}}<details class="tech"><summary>Fix for your server<svg class="ic chev"><use href="#i-chev"/></svg></summary><div class="techbody"><dl>{{range .Options}}<dt>{{.Label}}</dt><dd><pre>{{.Text}}</pre></dd>{{end}}{{if .Outro}}<dt>Note</dt><dd>{{.Outro}}</dd>{{end}}</dl></div></details>{{else if .Outro}}<p class="what">{{.Outro}}</p>{{end}}{{end}}
 </div></article>{{end}}{{end}}
 {{define "audits"}}{{$a := .}}{{range .Audits}}<article class="finding {{$a.Class}}"><svg class="ic"><use href="#i-{{if eq $a.Class "bad"}}error{{else}}info{{end}}"/></svg><div>
 <div class="ftop"><h4>{{.Title}}</h4><span class="pill">{{$a.Pill}}</span></div>
