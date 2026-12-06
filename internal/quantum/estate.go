@@ -22,13 +22,13 @@ var discoverHTTP = &http.Client{Timeout: 12 * time.Second}
 // for. It returns at most max names and the total number found. budget is
 // the most time the search may take: the first source gets half, and the
 // slower fallback gets the other half to itself.
-func Discover(ctx context.Context, domain string, max int, budget time.Duration) (names []string, total int, err error) {
+func Discover(ctx context.Context, domain string, max int, budget time.Duration, userAgent string) (names []string, total int, err error) {
 	first, cancel := context.WithTimeout(ctx, budget/2)
-	found, err := discoverCertSpotter(first, domain)
+	found, err := discoverCertSpotter(first, domain, userAgent)
 	cancel()
 	if err != nil {
 		second, cancel := context.WithTimeout(ctx, budget/2)
-		found, err = discoverCrtSh(second, domain)
+		found, err = discoverCrtSh(second, domain, userAgent)
 		cancel()
 		if err != nil {
 			return nil, 0, errors.New("the certificate transparency logs could not be searched right now")
@@ -83,12 +83,15 @@ func Discover(ctx context.Context, domain string, max int, budget time.Duration)
 	return names, total, nil
 }
 
-func getJSON(ctx context.Context, client *http.Client, target string, out any) error {
+func getJSON(ctx context.Context, client *http.Client, target, userAgent string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "golighthouse")
+	if userAgent == "" {
+		userAgent = "golighthouse"
+	}
+	req.Header.Set("User-Agent", userAgent)
 	res, err := client.Do(req)
 	if err != nil {
 		return err
@@ -100,7 +103,7 @@ func getJSON(ctx context.Context, client *http.Client, target string, out any) e
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-func discoverCertSpotter(ctx context.Context, domain string) ([]string, error) {
+func discoverCertSpotter(ctx context.Context, domain, userAgent string) ([]string, error) {
 	var names []string
 	after := ""
 	for page := 0; page < 4; page++ {
@@ -113,7 +116,7 @@ func discoverCertSpotter(ctx context.Context, domain string) ([]string, error) {
 			DNSNames []string `json:"dns_names"`
 		}
 		pageCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err := getJSON(pageCtx, discoverHTTP, "https://api.certspotter.com/v1/issuances?"+q.Encode(), &issuances)
+		err := getJSON(pageCtx, discoverHTTP, "https://api.certspotter.com/v1/issuances?"+q.Encode(), userAgent, &issuances)
 		cancel()
 		if err != nil {
 			if page == 0 {
@@ -132,13 +135,13 @@ func discoverCertSpotter(ctx context.Context, domain string) ([]string, error) {
 	return names, nil
 }
 
-func discoverCrtSh(ctx context.Context, domain string) ([]string, error) {
+func discoverCrtSh(ctx context.Context, domain, userAgent string) ([]string, error) {
 	slow := &http.Client{Timeout: 20 * time.Second}
 	var rows []struct {
 		NameValue string `json:"name_value"`
 	}
 	target := "https://crt.sh/?output=json&exclude=expired&q=" + url.QueryEscape("%."+domain)
-	if err := getJSON(ctx, slow, target, &rows); err != nil {
+	if err := getJSON(ctx, slow, target, userAgent, &rows); err != nil {
 		return nil, err
 	}
 	var names []string
@@ -167,7 +170,7 @@ type Estate struct {
 // Survey discovers the hostnames under the registrable domain of host and
 // makes one handshake to each of the first max. discovery is the time
 // allowed for the log search.
-func Survey(ctx context.Context, host string, max int, discovery time.Duration) (Estate, error) {
+func Survey(ctx context.Context, host string, max int, discovery time.Duration, userAgent string) (Estate, error) {
 	if max <= 0 {
 		max = MaxEstateHosts
 	}
@@ -177,7 +180,7 @@ func Survey(ctx context.Context, host string, max int, discovery time.Duration) 
 		return est, err
 	}
 	est.Domain = domain
-	names, total, err := Discover(ctx, domain, max, discovery)
+	names, total, err := Discover(ctx, domain, max, discovery, userAgent)
 	if err != nil {
 		return est, err
 	}

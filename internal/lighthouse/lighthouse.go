@@ -43,7 +43,10 @@ type Options struct {
 	Resume     bool     // reuse reports already in OutDir
 	NoSandbox  bool     // pass --no-sandbox to Chrome
 	ExtraArgs  []string // passed to the Lighthouse CLI as-is
-	Progress   func(done, total int, page *Page)
+	// RawScores keeps Lighthouse's own scores even when its robots-txt
+	// audit only objects to agent directives (see AcceptAgentDirectives).
+	RawScores bool
+	Progress  func(done, total int, page *Page)
 }
 
 // Metric is one lab measurement.
@@ -81,6 +84,9 @@ type Page struct {
 	HTMLReport  string  `json:"htmlReport,omitempty"`
 	DurationMs  int64   `json:"durationMs"`
 	Reused      bool    `json:"reused,omitempty"`
+	// Adjustments lists the category scores golighthouse changed from
+	// Lighthouse's own; Scores holds the changed values.
+	Adjustments []Adjustment `json:"adjustments,omitempty"`
 }
 
 // metricAudits maps the audits that are lab metrics to short names.
@@ -116,7 +122,20 @@ type lhr struct {
 	} `json:"audits"`
 }
 
-// ParseReport reads a Lighthouse JSON report into a Page.
+// parse reads a report into a page and, unless RawScores, accepts agent
+// directives in robots.txt.
+func (o *Options) parse(raw []byte, page *Page) error {
+	if err := ParseReport(raw, page); err != nil {
+		return err
+	}
+	if !o.RawScores {
+		AcceptAgentDirectives(raw, page)
+	}
+	return nil
+}
+
+// ParseReport reads a Lighthouse JSON report into a Page, with Lighthouse's
+// own scores.
 func ParseReport(raw []byte, page *Page) error {
 	var r lhr
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -134,7 +153,7 @@ func ParseReport(raw []byte, page *Page) error {
 	}
 	page.Scores = map[string]int{}
 	page.Metrics = map[string]Metric{}
-	page.Failed, page.Suggestions = nil, nil
+	page.Failed, page.Suggestions, page.Adjustments = nil, nil, nil
 	seen := map[string]bool{}
 	for cat, c := range r.Categories {
 		if c.Score != nil {
@@ -271,7 +290,7 @@ func runPage(ctx context.Context, pageURL string, o *Options) (page Page) {
 	jsonPath, htmlPath := base+".report.json", base+".report.html"
 
 	if o.Resume {
-		if raw, err := os.ReadFile(jsonPath); err == nil && ParseReport(raw, &page) == nil {
+		if raw, err := os.ReadFile(jsonPath); err == nil && o.parse(raw, &page) == nil {
 			page.Report, page.Reused = jsonPath, true
 			if _, err := os.Stat(htmlPath); err == nil {
 				page.HTMLReport = htmlPath
@@ -288,7 +307,7 @@ func runPage(ctx context.Context, pageURL string, o *Options) (page Page) {
 		if lastErr = runOnce(ctx, pageURL, base, o); lastErr == nil {
 			raw, err := os.ReadFile(jsonPath)
 			if err == nil {
-				err = ParseReport(raw, &page)
+				err = o.parse(raw, &page)
 			}
 			if err == nil {
 				page.Report = jsonPath

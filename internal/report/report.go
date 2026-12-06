@@ -249,6 +249,9 @@ func LighthouseText(w io.Writer, ls *LighthouseSection, p Painter, maxRows int) 
 			fmt.Fprintf(w, "   %-7s %-7s %-6s  %s\n", pg.Metrics["lcp"].Display, pg.Metrics["tbt"].Display, pg.Metrics["cls"].Display, PathOf(pg.URL))
 		}
 	}
+	if note := adjustmentNote(ls.Pages); note != "" {
+		fmt.Fprintf(w, "\n  %s\n", p.Dim(note))
+	}
 	commonAudits(w, &p, "Most common failed audits (these lower the score)", s.Common, 12)
 	commonAudits(w, &p, "Most common suggestions (no effect on the score)", s.Suggested, 8)
 	if len(ls.Violations) > 0 {
@@ -354,4 +357,25 @@ func worst(pg lighthouse.Page) int {
 		}
 	}
 	return low
+}
+
+// adjustmentNote explains category scores golighthouse changed from
+// Lighthouse's own, or is empty when there are none.
+func adjustmentNote(pages []lighthouse.Page) string {
+	n := 0
+	var example *lighthouse.Adjustment
+	for i := range pages {
+		if len(pages[i].Adjustments) > 0 {
+			n++
+			if example == nil {
+				example = &pages[i].Adjustments[0]
+			}
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	cat := lighthouse.CategoryShort[example.Category]
+	return fmt.Sprintf("%s counts robots.txt as valid on %s: %s. Lighthouse and PageSpeed Insights show %s %d where this report shows %d. --raw-scores reports Lighthouse's own numbers.",
+		cat, plural(n, "page", "pages"), example.Reason, cat, example.Lighthouse, example.Score)
 }

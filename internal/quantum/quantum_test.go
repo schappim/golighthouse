@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -215,5 +216,91 @@ func TestRegistrableDomain(t *testing.T) {
 		if got, err := RegistrableDomain(host); err != nil || got != want {
 			t.Errorf("%s: got %q, %v; want %q", host, got, err, want)
 		}
+	}
+}
+
+// An interrupted scan scores nothing: cancelled probes are not refusals.
+func TestScanInterrupted(t *testing.T) {
+	host, port := tlsServer(t, &tls.Config{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rep := Scan(ctx, host, Options{Port: port, SkipDNSSEC: true})
+	if rep.Reachable || rep.Level != LevelUnreachable || len(rep.Checks) != 0 || rep.Score != 0 {
+		t.Fatalf("an interrupted scan should report nothing: %+v", rep)
+	}
+}
+
+func TestIntolerantFixNamesPort(t *testing.T) {
+	if g := intolerantFix(8443); !strings.Contains(g.Intro, "-connect HOST:8443") {
+		t.Error(g.Intro)
+	}
+	if !strings.Contains(fixIntolerant.Intro, "HOST:443") {
+		t.Error("the shared guide must not change")
+	}
+}
+
+func TestRegistrableDomainNormalises(t *testing.T) {
+	if d, err := RegistrableDomain("CDN.Example.com."); err != nil || d != "example.com" {
+		t.Errorf("got %q, %v", d, err)
+	}
+}
+
+func TestDNSPrefetchIsNotAConnection(t *testing.T) {
+	page, _ := url.Parse("https://example.com/")
+	got := pageHosts([]byte(`<link rel="dns-prefetch" href="//a.example.net"><link rel="preconnect" href="https://b.example.net">`), page)
+	if _, ok := got["a.example.net"]; ok || len(got["b.example.net"]) != 1 {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestLookupDNSSEC(t *testing.T) {
+	answers := map[string]string{
+		"signed.example":  `{"Status":0,"AD":true,"Answer":[{"type":1,"data":"192.0.2.1"},{"type":46,"data":"A 13 2 300 x"}]}`,
+		"plain.example":   `{"Status":0,"AD":false,"Answer":[{"type":1,"data":"192.0.2.1"}]}`,
+		"missing.example": `{"Status":3,"AD":true}`,
+		"broken.example":  `{"Status":2,"AD":false}`,
+	}
+	var ua string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua = r.UserAgent()
+		w.Write([]byte(answers[r.URL.Query().Get("name")]))
+	}))
+	defer srv.Close()
+	old := dohEndpoint
+	dohEndpoint = srv.URL
+	defer func() { dohEndpoint = old }()
+	ctx := context.Background()
+	if r := lookupDNSSEC(ctx, "signed.example", "ua-test"); !r.Signed || r.Algorithm != 13 || r.Err != "" {
+		t.Errorf("signed: %+v", r)
+	}
+	if ua != "ua-test" {
+		t.Errorf("user agent %q", ua)
+	}
+	if r := lookupDNSSEC(ctx, "plain.example", ""); r.Signed || r.Err != "" {
+		t.Errorf("plain: %+v", r)
+	}
+	if r := lookupDNSSEC(ctx, "missing.example", ""); r.Signed || !strings.Contains(r.Err, "does not exist") {
+		t.Errorf("a name that does not exist is not signed: %+v", r)
+	}
+	if r := lookupDNSSEC(ctx, "broken.example", ""); r.Signed || !strings.Contains(r.Err, "SERVFAIL") {
+		t.Errorf("broken: %+v", r)
+	}
+}
+
+func TestIsPublicAddr(t *testing.T) {
+	for addr, want := range map[string]bool{"127.0.0.1": false, "10.1.2.3": false, "100.64.0.1": false, "::1": false, "fe80::1": false, "1.1.1.1": true, "2606:4700::1111": true} {
+		if got := isPublicAddr(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: %v", addr, got)
+		}
+	}
+}
+
+// Target lower-cases the host and drops a trailing dot, which Run relies on
+// to fetch the partner page from www when only www resolves.
+func TestTargetNormalises(t *testing.T) {
+	u, _ := url.Parse("https://Example.COM.:8443/x")
+	host, _ := Target(u)
+	if host != "example.com" {
+		t.Fatal(host)
 	}
 }

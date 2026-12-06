@@ -206,6 +206,7 @@ func agentFailures(rep *agentready.Report, f *agentFlags) []string {
 // lhFlags tune the Lighthouse runs.
 type lhFlags struct {
 	preset     string
+	rawScores  bool
 	categories []string
 	html       bool
 	workers    int
@@ -229,6 +230,7 @@ func (f *lhFlags) add(cmd *cobra.Command) {
 	fl.StringSliceVar(&f.minScores, "min-score", nil, "exit with code 3 when any page scores below this, e.g. performance=80,seo=95 (repeatable)")
 	fl.StringArrayVar(&f.extra, "lighthouse-arg", nil, "extra argument passed to the Lighthouse CLI as-is, e.g. --lighthouse-arg=--throttling-method=provided (repeatable)")
 	fl.StringVar(&f.version, "lighthouse-version", "", "Lighthouse version to install and use (default: keep the installed one, or latest)")
+	fl.BoolVar(&f.rawScores, "raw-scores", false, "report Lighthouse's own scores, without counting robots.txt agent directives (Content-Signal, Agentmap) as valid")
 }
 
 func (f *lhFlags) validate() ([]lighthouse.Threshold, error) {
@@ -273,7 +275,7 @@ func (a *app) runLighthouse(ctx context.Context, pages []string, outDir string, 
 	results := lighthouse.Run(ctx, pages, lighthouse.Options{
 		Node: tools.Node, CLI: tools.LighthouseCLI, Chrome: tools.Chrome, OutDir: filepath.Join(outDir, "lighthouse"),
 		Categories: f.categories, Preset: f.preset, HTML: f.html, Timeout: f.timeout, Retries: f.retries, Workers: f.workers,
-		Resume: f.resume, NoSandbox: browser.NoSandbox(), ExtraArgs: f.extra,
+		Resume: f.resume, NoSandbox: browser.NoSandbox(), ExtraArgs: f.extra, RawScores: f.rawScores,
 		Progress: func(done, total int, pg *lighthouse.Page) {
 			if pg.Error != "" {
 				a.progressf("  [%d/%d] failed  %s  %s", done, total, report.PathOf(pg.URL), pg.Error)

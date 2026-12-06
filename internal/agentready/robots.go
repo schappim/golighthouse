@@ -12,6 +12,15 @@ type Rule struct {
 	Pattern   string `json:"pattern"`
 }
 
+// agentRobotsDirectives are the robots.txt extensions the agent-readiness
+// checks read, beyond RFC 9309 and Sitemap.
+var agentRobotsDirectives = map[string]bool{"content-signal": true, "agentmap": true}
+
+// IsAgentRobotsDirective reports whether a lower-cased robots.txt directive
+// name is one of the agent extensions the checks read (Content-Signal,
+// Agentmap).
+func IsAgentRobotsDirective(name string) bool { return agentRobotsDirectives[name] }
+
 // ContentSignal is one Content-Signal line (https://contentsignals.org).
 type ContentSignal struct {
 	UserAgent string  `json:"userAgent"`

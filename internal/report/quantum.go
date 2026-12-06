@@ -38,6 +38,7 @@ func QuantumText(w io.Writer, rep *quantum.Report, p Painter, verbose bool) {
 	fmt.Fprintf(w, "%s  %s\n", p.Bold("Quantum readiness"), rep.Address())
 	if !rep.Reachable {
 		fmt.Fprintf(w, "%s\n", p.Red(rep.Summary))
+		quantumHostsText(w, rep, p, verbose)
 		return
 	}
 	headline := rep.Headline
@@ -51,7 +52,11 @@ func QuantumText(w io.Writer, rep *quantum.Report, p Painter, verbose bool) {
 	}
 	fmt.Fprintf(w, "Score %s/100   %s: %s\n", p.Bold(strings.TrimSpace(p.Score(rep.Score))), p.Bold(headline), rep.Summary)
 	if c := rep.Connection; c != nil {
-		fmt.Fprintf(w, "%s\n", p.Dim(fmt.Sprintf("Connection: %s, %s key exchange, %s (%s)", c.Version, c.Group, c.Cipher, rep.IP)))
+		note := ""
+		if !c.Browser {
+			note = "; the browser-style handshake failed, so this is a classical-only one"
+		}
+		fmt.Fprintf(w, "%s\n", p.Dim(fmt.Sprintf("Connection: %s, %s key exchange, %s (%s%s)", c.Version, c.Group, c.Cipher, rep.IP, note)))
 	}
 	for _, cat := range quantum.Categories {
 		first := true
@@ -92,6 +97,11 @@ func QuantumText(w io.Writer, rep *quantum.Report, p Painter, verbose bool) {
 			}
 		}
 	}
+	quantumHostsText(w, rep, p, verbose)
+}
+
+// quantumHostsText prints the third-party hosts and subdomains surveyed.
+func quantumHostsText(w io.Writer, rep *quantum.Report, p Painter, verbose bool) {
 	if s := rep.Partners; s != nil {
 		fmt.Fprintf(w, "\n%s", p.Bold("Third-party hosts"))
 		switch {
@@ -182,14 +192,20 @@ func quantumStatusWord(st quantum.Status) string {
 func quantumMarkdown(b *strings.Builder, rep *quantum.Report) {
 	fmt.Fprintf(b, "## Quantum readiness\n\n")
 	if !rep.Reachable {
-		fmt.Fprintf(b, "%s\n\n", rep.Summary)
-		return
+		fmt.Fprintf(b, "%s\n", rep.Summary)
+	} else {
+		fmt.Fprintf(b, "**Score %d/100. %s:** %s\n\n", rep.Score, rep.Headline, rep.Summary)
 	}
-	fmt.Fprintf(b, "**Score %d/100. %s:** %s\n\n", rep.Score, rep.Headline, rep.Summary)
 	if c := rep.Connection; c != nil {
-		fmt.Fprintf(b, "Connection: %s, %s key exchange, %s.\n\n", c.Version, c.Group, c.Cipher)
+		note := ""
+		if !c.Browser {
+			note = " The browser-style handshake failed, so this is from a classical-only one."
+		}
+		fmt.Fprintf(b, "Connection: %s, %s key exchange, %s.%s\n\n", c.Version, c.Group, c.Cipher, note)
 	}
-	b.WriteString("| Check | Category | Result | Points | Detail |\n|---|---|---|---|---|\n")
+	if len(rep.Checks) > 0 {
+		b.WriteString("| Check | Category | Result | Points | Detail |\n|---|---|---|---|---|\n")
+	}
 	for _, c := range rep.Checks {
 		points := "not scored"
 		if c.Scored() {

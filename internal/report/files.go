@@ -184,6 +184,9 @@ func Markdown(site *Site) string {
 	if ls := site.Lighthouse; ls != nil {
 		s := ls.Summary
 		fmt.Fprintf(&b, "## Lighthouse\n\n%d pages audited (%s), %d could not be audited.\n\n", s.Audited, s.Preset, s.Failed)
+		if note := adjustmentNote(ls.Pages); note != "" {
+			fmt.Fprintf(&b, "%s\n\n", note)
+		}
 		b.WriteString("| Category | Average | Median | Min | Max |\n|---|---|---|---|---|\n")
 		var cats []string
 		for _, c := range s.Categories {
@@ -448,6 +451,9 @@ func (d *htmlData) summarise() {
 	if d.QuantumScoredFailed > 0 {
 		parts = append(parts, plural(d.QuantumScoredFailed, "failed quantum-readiness check", "failed quantum-readiness checks"))
 	}
+	if d.Quantum != nil && !d.Quantum.Reachable {
+		parts = append(parts, "the TLS endpoint could not be scanned for quantum readiness")
+	}
 	if n := len(d.PagesAttention); n > 0 {
 		parts = append(parts, plural(n, "page", "pages")+" below 90 in Lighthouse")
 	}
@@ -510,11 +516,12 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"auditsArg": func(audits []lighthouse.CommonAudit, total int, class, pill string) map[string]any {
 		return map[string]any{"Audits": audits, "Total": total, "Class": class, "Pill": pill}
 	},
-	"head":   func(a []lighthouse.CommonAudit, n int) []lighthouse.CommonAudit { return a[:min(n, len(a))] },
-	"tail":   func(a []lighthouse.CommonAudit, n int) []lighthouse.CommonAudit { return a[min(n, len(a)):] },
-	"ring":   ring,
-	"rating": rating,
-	"plural": plural,
+	"head":           func(a []lighthouse.CommonAudit, n int) []lighthouse.CommonAudit { return a[:min(n, len(a))] },
+	"tail":           func(a []lighthouse.CommonAudit, n int) []lighthouse.CommonAudit { return a[min(n, len(a)):] },
+	"ring":           ring,
+	"adjustmentNote": adjustmentNote,
+	"rating":         rating,
+	"plural":         plural,
 	"when": func(stamp string) string {
 		t, err := time.Parse(time.RFC3339, stamp)
 		if err != nil {

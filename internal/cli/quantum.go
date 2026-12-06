@@ -62,6 +62,7 @@ func (f *quantumFlags) validate() error {
 func (a *app) runQuantum(ctx context.Context, target *url.URL, f *quantumFlags) *quantum.Report {
 	return quantum.Run(ctx, target, quantum.Options{
 		UserAgent:     a.userAgentString(),
+		Timeout:       a.timeout,
 		Partners:      !f.noPartners,
 		MaxPartners:   f.maxPartners,
 		Subdomains:    f.subdomains,
@@ -102,10 +103,12 @@ The score (0-100) counts TLS 1.3 (15), hybrid key exchange (35), browsers
 getting it (20), legacy TLS off (10) and the certificate chain (20).
 
 It then fetches the page once and makes one handshake to each third-party
-host it loads scripts, frames, styles, fonts or images from, since visitors
-connect to those too (--no-partners leaves them out). With --subdomains it
-also checks the hostnames certificate transparency logs list under the
-domain. Each probe is a bare TLS handshake: no HTTP request is sent on it.
+host it loads scripts, frames, styles, fonts, images or media from or
+preconnects to, since visitors connect to those too (--no-partners leaves
+them out). With --subdomains it also checks the hostnames certificate
+transparency logs list under the domain. Each probe is a bare TLS handshake:
+no HTTP request is sent on it. DNSSEC is looked up over DNS-over-HTTPS at
+Cloudflare, only for names that resolve to public addresses.
 
 It needs no downloads. A port in an https URL is probed instead of 443.`,
 		Example: `  golighthouse quantum example.com

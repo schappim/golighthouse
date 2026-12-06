@@ -51,7 +51,7 @@ func normaliseHost(name string) (string, error) {
 // RegistrableDomain returns the domain a host belongs to, such as example.com
 // for shop.example.com or example.co.uk for www.example.co.uk.
 func RegistrableDomain(host string) (string, error) {
-	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
+	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimSuffix(strings.ToLower(host), "."))
 	if err != nil {
 		return "", errors.New("that name has no registrable domain")
 	}
@@ -163,7 +163,7 @@ func Partners(ctx context.Context, u *url.URL, opts Options) (PartnerSurvey, err
 	if max <= 0 {
 		max = MaxPartnerHosts
 	}
-	page, body, err := fetchPage(ctx, u, opts.UserAgent)
+	page, body, err := fetchPage(ctx, u, opts.UserAgent, opts.Timeout)
 	if err != nil {
 		return out, err
 	}
@@ -215,8 +215,11 @@ func Partners(ctx context.Context, u *url.URL, opts Options) (PartnerSurvey, err
 }
 
 // fetchPage makes one GET request for u, following a few redirects.
-func fetchPage(ctx context.Context, u *url.URL, userAgent string) (*url.URL, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, partnerFetchTimeout)
+func fetchPage(ctx context.Context, u *url.URL, userAgent string, timeout time.Duration) (*url.URL, []byte, error) {
+	if timeout <= 0 {
+		timeout = partnerFetchTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -335,8 +338,11 @@ func linkKind(rel, as string) string {
 				return "image"
 			}
 			return "connection"
-		case "preconnect", "dns-prefetch":
+		case "preconnect":
 			return "connection"
+		case "dns-prefetch":
+			// Only resolves the name: no TLS connection is made.
+			return ""
 		case "icon", "apple-touch-icon", "manifest":
 			return "image"
 		}

@@ -107,7 +107,7 @@ golighthouse agent example.com --all-pages               # Markdown negotiation 
 golighthouse quantum example.com
 golighthouse quantum example.com -v                      # the detail and certificate chain
 golighthouse quantum example.com --prompt                # fixes for nginx, Apache, HAProxy, Caddy, CDNs
-golighthouse quantum example.com --subdomains            # every subdomain in certificate transparency logs
+golighthouse quantum example.com --subdomains            # subdomains from certificate transparency logs (up to 60)
 golighthouse scan example.com --quantum                  # as part of a full scan (also: audit --quantum)
 
 # Lighthouse only
@@ -180,6 +180,16 @@ more than one makes performance scores less reliable), `--page-timeout`,
 `--lighthouse-version 13.6.0` to pin a version, and
 `--lighthouse-arg=--throttling-method=provided` to pass anything else
 straight to the Lighthouse CLI.
+
+Lighthouse's `robots-txt` audit fails any robots.txt with a directive it
+does not know, which costs about 8 SEO points, and that includes the
+`Content-Signal` and `Agentmap` lines the agent-readiness checks recommend.
+Crawlers ignore lines they don't know, so when those agent directives are
+Lighthouse's only complaint, golighthouse counts robots.txt as valid and
+recomputes the SEO score from Lighthouse's own weights. The report says so
+and shows both numbers (`adjustments` on each page in the JSON), since
+PageSpeed Insights will still show the lower one. Any other robots.txt
+error still fails. `--raw-scores` keeps Lighthouse's own numbers.
 
 ### Thresholds and exit codes
 
@@ -338,7 +348,8 @@ post-quantum key share failing while classical ones work is reported as
 such: a middlebox is usually mishandling the larger ClientHello.
 
 It also fetches the page once and makes one handshake to each third-party
-host it loads scripts, frames, styles, fonts or images from (up to 40;
+host it loads scripts, frames, styles, fonts, images or media from, or
+preconnects to (up to 40;
 `--no-partners` leaves them out, and on `scan` and `audit` so does
 `--no-external`). `--subdomains` asks certificate transparency logs
 (certspotter.com, else crt.sh) for the hostnames under the domain and
@@ -347,7 +358,8 @@ checks up to 60 of them.
 Unlike the hosted scanner it runs from your machine, so it can check
 staging hosts, private addresses and other ports
 (`golighthouse quantum https://staging.internal:8443`). DNSSEC is looked up
-over DNS-over-HTTPS at Cloudflare. The deadlines and recommendations in
+over DNS-over-HTTPS at Cloudflare, only for names that resolve to public
+addresses, so internal names are not sent there. The deadlines and recommendations in
 the texts come from the NSA advisory of 2 December 2026 and the Chrome and
 Let's Encrypt announcements of 3 December 2026.
 

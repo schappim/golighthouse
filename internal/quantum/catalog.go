@@ -58,14 +58,14 @@ func (r *Report) Address() string {
 func (r *Report) FixPrompt() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Post-quantum readiness fixes for %s\n\n", r.Address())
-	if !r.Reachable {
-		fmt.Fprintf(&b, "%s\n", r.Summary)
-		return b.String()
-	}
-	fmt.Fprintf(&b, "Score: %d/100. %s: %s\n\n", r.Score, r.Headline, r.Summary)
 	failing := r.Failing()
-	if len(failing) == 0 {
-		b.WriteString("No check is failing.\n\n")
+	switch {
+	case !r.Reachable:
+		fmt.Fprintf(&b, "%s\n\n", r.Summary)
+	case len(failing) == 0:
+		fmt.Fprintf(&b, "Score: %d/100. %s: %s\n\nNo check is failing.\n\n", r.Score, r.Headline, r.Summary)
+	default:
+		fmt.Fprintf(&b, "Score: %d/100. %s: %s\n\n", r.Score, r.Headline, r.Summary)
 	}
 	verify := "golighthouse quantum https://" + r.Address()
 	for _, c := range failing {

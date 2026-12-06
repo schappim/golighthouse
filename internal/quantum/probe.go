@@ -31,6 +31,9 @@ const (
 	outcomeRejected = "rejected" // the server answered and refused these parameters
 	outcomeTimeout  = "timeout"  // no answer in time, so nothing can be concluded
 	outcomeNoConn   = "noconn"   // TCP connection could not be opened
+	// The run was interrupted (Ctrl-C) before the probe finished, so it
+	// says nothing about the server.
+	outcomeCancelled = "cancelled"
 )
 
 type probeResult struct {
@@ -83,7 +86,15 @@ func allCipherSuiteIDs() []uint16 {
 // the connection straight away. No HTTP request is sent on it. Certificate
 // trust is deliberately not enforced: the scan reports on cryptography in use,
 // including on hosts with a misconfigured certificate.
-func probe(ctx context.Context, addr netip.AddrPort, host string, spec probeSpec) probeResult {
+func probe(parent context.Context, addr netip.AddrPort, host string, spec probeSpec) probeResult {
+	r := runProbe(parent, addr, host, spec)
+	if r.Outcome != outcomeOK && parent.Err() != nil {
+		return probeResult{Outcome: outcomeCancelled, Err: "interrupted"}
+	}
+	return r
+}
+
+func runProbe(ctx context.Context, addr netip.AddrPort, host string, spec probeSpec) probeResult {
 	timeout := probeTimeout
 	if spec.timeout > 0 {
 		timeout = spec.timeout

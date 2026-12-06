@@ -1,6 +1,9 @@
 package quantum
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // FixOption is one way of applying a fix, for one kind of server or tool.
 type FixOption struct {
@@ -93,6 +96,7 @@ var (
 		Outro: "Browsers offer X25519MLKEM768, so that is the group to put first.",
 	}
 
+	// fixIntolerant names port 443; intolerantFix puts in the port probed.
 	fixIntolerant = FixGuide{
 		Intro: `Handshakes that include a post-quantum key share got no usable answer, while classical handshakes worked. A post-quantum ClientHello is larger than one network packet, and some firewalls, load balancers and older TLS stacks mishandle that.
 - Update or reconfigure any middlebox in front of the server (firewall, DDoS appliance, layer 4 load balancer) so it reassembles a ClientHello split across TCP segments.
@@ -129,3 +133,10 @@ var (
 		},
 	}
 )
+
+// intolerantFix is fixIntolerant with the port that was probed.
+func intolerantFix(port int) FixGuide {
+	g := fixIntolerant
+	g.Intro = strings.Replace(g.Intro, "HOST:443", "HOST:"+strconv.Itoa(port), 1)
+	return g
+}

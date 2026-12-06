@@ -86,11 +86,14 @@ type GroupResult struct {
 }
 
 // ConnectionInfo describes the connection a browser would get.
+// It comes from the browser-style handshake when that worked (Browser),
+// else from whichever classical handshake did.
 type ConnectionInfo struct {
 	Version string `json:"version"`
 	Group   string `json:"group"`
 	Cipher  string `json:"cipher"`
 	ALPN    string `json:"alpn,omitempty"`
+	Browser bool   `json:"browser"`
 }
 
 // Report is the result of a quantum-readiness scan of one host.
@@ -137,8 +140,11 @@ func (r *Report) Failing() []Check {
 type Options struct {
 	// Port is the TLS port to probe; 0 means 443.
 	Port int
-	// UserAgent is sent with the one page request the partner survey makes.
+	// UserAgent is sent with the HTTP requests: the partner page fetch, the
+	// DNSSEC lookup and the certificate transparency searches.
 	UserAgent string
+	// Timeout bounds the partner page fetch; 0 means 15 seconds.
+	Timeout time.Duration
 	// Partners also checks the third-party hosts the page loads from.
 	Partners bool
 	// MaxPartners caps how many third-party hosts are checked (0: 40).
@@ -182,8 +188,12 @@ func Run(ctx context.Context, u *url.URL, opts Options) *Report {
 	if opts.Partners && ctx.Err() == nil {
 		logf("Checking the third-party hosts %s loads from...", u.Host)
 		page := *u
-		if rep.Requested != "" && page.Hostname() == rep.Requested {
-			page.Host = strings.Replace(page.Host, rep.Requested, rep.Domain, 1)
+		if rep.Requested != "" && host == rep.Requested {
+			// The name itself did not resolve, so fetch the www host.
+			page.Host = rep.Domain
+			if p := u.Port(); p != "" {
+				page.Host = net.JoinHostPort(rep.Domain, p)
+			}
 		}
 		survey, err := Partners(ctx, &page, opts)
 		if err != nil {
@@ -193,7 +203,7 @@ func Run(ctx context.Context, u *url.URL, opts Options) *Report {
 	}
 	if opts.Subdomains && ctx.Err() == nil {
 		logf("Looking up the subdomains of %s in certificate transparency logs...", host)
-		est, err := Survey(ctx, host, opts.MaxSubdomains, 16*time.Second)
+		est, err := Survey(ctx, host, opts.MaxSubdomains, 16*time.Second, opts.UserAgent)
 		if err != nil {
 			est.Error = err.Error()
 		}
@@ -226,6 +236,16 @@ func resolve(ctx context.Context, host string) (netip.Addr, error) {
 		return addrs[0], nil
 	}
 	return netip.Addr{}, errors.New("no address found for this name")
+}
+
+// isPublicAddr reports whether an address is reachable from the internet:
+// not private, loopback, link-local, unspecified or shared address space.
+func isPublicAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
+	return !netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
 }
 
 func isIPLiteral(host string) bool {
@@ -299,15 +319,22 @@ func Scan(ctx context.Context, host string, opts Options) *Report {
 			mu.Unlock()
 		}()
 	}
-	lookDNSSEC := !opts.SkipDNSSEC && !isIPLiteral(host)
+	// Names that resolve to private addresses are internal: their DNS is
+	// not public, and their names are not sent to a public resolver.
+	lookDNSSEC := !opts.SkipDNSSEC && !isIPLiteral(host) && isPublicAddr(ip)
 	if lookDNSSEC {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dnssec = lookupDNSSEC(ctx, host)
+			dnssec = lookupDNSSEC(ctx, host, opts.UserAgent)
 		}()
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		// An interrupted probe says nothing about the server, so score
+		// nothing rather than read it as a refusal.
+		return unreachable("the scan was interrupted before every probe finished")
+	}
 
 	browser, classical, tls12, legacy := results["browser"], results["classical"], results["tls12"], results["legacy"]
 
@@ -362,6 +389,7 @@ func Scan(ctx context.Context, host string, opts Options) *Report {
 			Group:   groupName(basis.State.CurveID),
 			Cipher:  tls.CipherSuiteName(basis.State.CipherSuite),
 			ALPN:    basis.State.NegotiatedProtocol,
+			Browser: browser.ok(),
 		}
 		rep.Certificate = describeCertificate(host, basis.State.PeerCertificates)
 	}
@@ -389,7 +417,7 @@ func Scan(ctx context.Context, host string, opts Options) *Report {
 		c.Status = Fail
 		c.Summary = "Handshakes that offer a post-quantum key share fail, while classical ones succeed."
 		c.Detail = "Browser-style handshake: " + firstNonEmpty(browser.Err, "no answer") + "."
-		c.setFix(fixIntolerant)
+		c.setFix(intolerantFix(port))
 	case pqInconclusive && hasTLS13:
 		c.Status = Warn
 		c.Summary = "The post-quantum handshakes got no answer in time, so this could not be determined."
@@ -421,7 +449,7 @@ func Scan(ctx context.Context, host string, opts Options) *Report {
 		c.Status = Fail
 		c.Summary = "A hybrid group works on its own, but a browser-style handshake offering several groups failed."
 		c.Detail = "Browser-style handshake: " + firstNonEmpty(browser.Err, "no answer") + "."
-		c.setFix(fixIntolerant)
+		c.setFix(intolerantFix(port))
 	default:
 		c.Status = Fail
 		c.Summary = "Visitors' browsers fall back to classical key exchange" + classicalSuffix(basis) + "."
@@ -526,6 +554,7 @@ func Scan(ctx context.Context, host string, opts Options) *Report {
 		case dnssec.Err != "":
 			c.Status = Info
 			c.Summary = "DNSSEC status could not be looked up."
+			c.Detail = dnssec.Err
 		case dnssec.Signed:
 			c.Summary = "DNS answers for this name are signed" + dnssec.algorithmSuffix() + ", a classical algorithm."
 			c.Detail = "Nothing to change yet. No post-quantum signature algorithm has been standardised for DNSSEC."
@@ -620,7 +649,7 @@ var dohEndpoint = "https://cloudflare-dns.com/dns-query"
 
 // lookupDNSSEC asks a validating public resolver over DNS-over-HTTPS whether
 // the answer for host is DNSSEC-authenticated, and which algorithm signed it.
-func lookupDNSSEC(ctx context.Context, host string) dnssecResult {
+func lookupDNSSEC(ctx context.Context, host, userAgent string) dnssecResult {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	endpoint := dohEndpoint + "?type=A&do=1&name=" + url.QueryEscape(host)
@@ -629,15 +658,19 @@ func lookupDNSSEC(ctx context.Context, host string) dnssecResult {
 		return dnssecResult{Err: err.Error()}
 	}
 	req.Header.Set("Accept", "application/dns-json")
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return dnssecResult{Err: "lookup failed"}
+		return dnssecResult{Err: "The public DNS-over-HTTPS resolver could not be reached."}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return dnssecResult{Err: "lookup failed"}
+		return dnssecResult{Err: "The public DNS-over-HTTPS resolver could not be reached."}
 	}
 	var body struct {
+		Status int  `json:"Status"`
 		AD     bool `json:"AD"`
 		Answer []struct {
 			Type int    `json:"type"`
@@ -645,7 +678,21 @@ func lookupDNSSEC(ctx context.Context, host string) dnssecResult {
 		} `json:"Answer"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return dnssecResult{Err: "lookup failed"}
+		return dnssecResult{Err: "The public DNS-over-HTTPS resolver gave an answer that could not be read."}
+	}
+	// A name that does not exist is "authenticated" too when its parent
+	// zone is signed, so only a real answer counts.
+	switch body.Status {
+	case 0:
+	case 2:
+		return dnssecResult{Err: "The public resolver could not validate this name (SERVFAIL), which can mean its DNSSEC is broken."}
+	case 3:
+		return dnssecResult{Err: "This name does not exist in public DNS."}
+	default:
+		return dnssecResult{Err: fmt.Sprintf("The public resolver answered with DNS error %d.", body.Status)}
+	}
+	if len(body.Answer) == 0 {
+		return dnssecResult{Err: "The public resolver returned no address for this name."}
 	}
 	out := dnssecResult{Signed: body.AD}
 	for _, rr := range body.Answer {

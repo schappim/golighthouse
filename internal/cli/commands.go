@@ -117,7 +117,7 @@ was interrupted.`,
 				site.Audit = a.runAudit(ctx, target, site.Discovery, &sf)
 				site.Failures = append(site.Failures, auditFailures(site.Audit, &sf)...)
 			}
-			if qf.enabled {
+			if qf.enabled && ctx.Err() == nil {
 				site.Quantum = a.runQuantum(ctx, target, &qf)
 				site.Failures = append(site.Failures, quantumFailures(site.Quantum, &qf)...)
 			}
